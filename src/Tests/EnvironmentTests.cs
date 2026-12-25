@@ -193,6 +193,72 @@ namespace SimSharp.Tests {
       Assert.True(true);
     }
 
+    // The following tests run at a scale of 1000, where the timeout takes 10 seconds. They interrupt
+    // it much earlier and only check the model time, so that they do not depend on exact timing.
+    private static readonly TimeSpan LongDelay = TimeSpan.FromSeconds(10000);
+
+    private static Task RunUntilDelayIsOngoing(PseudoRealtimeSimulation env) {
+      env.SetRealtime(1000);
+      var run = env.RunAsync();
+      Assert.True(SpinWait.SpinUntil(() => env.Now >= env.StartDate + TimeSpan.FromSeconds(100), TimeSpan.FromSeconds(5)));
+      return run;
+    }
+
+    [Fact]
+    public void PseudoRealtimeScaledStopAsyncTest() {
+      var env = new PseudoRealtimeSimulation();
+      var timeout = env.Timeout(LongDelay);
+      var run = RunUntilDelayIsOngoing(env);
+      env.StopAsync();
+      Assert.True(run.Wait(TimeSpan.FromSeconds(5)));
+      Assert.False(timeout.IsProcessed);
+      Assert.InRange(env.Now, env.StartDate + TimeSpan.FromSeconds(100), env.StartDate + LongDelay);
+    }
+
+    [Theory]
+    [InlineData(true)] // the speed is changed
+    [InlineData(false)] // an earlier event is added
+    public void PseudoRealtimeScaledInterruptedDelayTest(bool changeScale) {
+      var env = new PseudoRealtimeSimulation();
+      var fired = new List<DateTime>();
+      env.Timeout(LongDelay).AddCallback(_ => fired.Add(env.Now));
+      var run = RunUntilDelayIsOngoing(env);
+      if (changeScale) env.SetRealtime(500);
+      else env.Timeout(TimeSpan.FromSeconds(8000)).AddCallback(_ => fired.Add(env.Now));
+      Thread.Sleep(100);
+      Assert.Empty(fired); // the remaining time is still being delayed
+      Assert.True(env.Now < env.StartDate + LongDelay);
+
+      env.SetVirtualtime(); // do not wait for the remaining time
+      Assert.True(run.Wait(TimeSpan.FromSeconds(5)));
+      Assert.Equal(changeScale ? 1 : 2, fired.Count);
+      Assert.Equal(env.StartDate + LongDelay, fired.Last());
+    }
+
+    [Theory]
+    [InlineData(2000.0)]
+    [InlineData(500.0)]
+    [InlineData(null)] // virtual time
+    public void PseudoRealtimeNowAfterScaleChangeTest(double? scale) {
+      var env = new PseudoRealtimeSimulation();
+      env.Timeout(LongDelay);
+      var run = RunUntilDelayIsOngoing(env);
+      var sw = Stopwatch.StartNew();
+      var before = env.Now;
+      if (scale.HasValue) env.SetRealtime(scale.Value);
+      else env.SetVirtualtime();
+      var after = env.Now;
+      sw.Stop();
+      env.StopAsync();
+      Assert.True(run.Wait(TimeSpan.FromSeconds(5)));
+
+      Assert.True(after >= before, $"Time went back from {before} to {after}");
+      if (scale.HasValue) { // in virtual time, the simulation may have finished already
+        var max = before + TimeSpan.FromSeconds(sw.Elapsed.TotalSeconds * 2000 + 1);
+        Assert.True(after <= max, $"Time advanced from {before} to {after}, but at most {max} was expected");
+      }
+    }
+
     [Fact]
     public void PseudoRealtimeEnvTest() {
       var delay = TimeSpan.FromSeconds(1);

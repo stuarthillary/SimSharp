@@ -56,7 +56,7 @@ namespace SimSharp {
             if (Current > Max) Max = Current;
 
             lastUpdateTime = env.NowD;
-            series.Add(new Entry { Date = env.NowD, Level = Current });
+            if (Collect) series.Add(new Entry { Date = env.NowD, Level = Current });
           } else if (!value) {
             // disable it
             OnlineUpdate();

@@ -189,6 +189,23 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void PseudoRealtimeStepAfterStopAsyncTest() {
+      var env = new PseudoRealtimeSimulation();
+      env.Timeout(TimeSpan.FromMilliseconds(10)).AddCallback(_ => env.StopAsync());
+      var delayed = env.Timeout(TimeSpan.FromMilliseconds(60));
+      env.Run();
+      Assert.False(delayed.IsProcessed);
+      env.StopAsync(); // has no effect, because the simulation is not running
+      env.Step();
+      Assert.True(delayed.IsProcessed);
+      Assert.Equal(env.StartDate + TimeSpan.FromMilliseconds(60), env.Now);
+
+      delayed = env.Timeout(TimeSpan.FromMilliseconds(10));
+      env.Run(); // may be run again
+      Assert.True(delayed.IsProcessed);
+    }
+
+    [Fact]
     public void PseudoRealtimeEnvTestStopTest() {
       var sw = Stopwatch.StartNew();
       var env = new PseudoRealtimeSimulation();

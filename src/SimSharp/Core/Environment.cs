@@ -1252,6 +1252,23 @@ namespace SimSharp {
       return base.DoSchedule(date, @event, priority);
     }
 
+    /// <summary>
+    /// Run until a certain event is processed.
+    /// </summary>
+    /// <remarks>
+    /// This method is thread-safe against manipulations of the event queue
+    /// </remarks>
+    /// <param name="stopEvent">The event that stops the simulation.</param>
+    /// <returns></returns>
+    public override object Run(Event stopEvent = null) {
+      try {
+        return base.Run(stopEvent);
+      } finally {
+        // if the run was stopped, this must not cancel the delays when Step is called afterwards
+        _stop = null;
+      }
+    }
+
     public override void Step() {
       var delay = TimeSpan.Zero;
       double? rtScale = null;
@@ -1261,7 +1278,7 @@ namespace SimSharp {
           var next = ScheduleQ.First.PrimaryPriority;
           delay = next - base.Now;
           if (rtScale.Value != 1.0) delay = TimeSpan.FromMilliseconds(delay.TotalMilliseconds / rtScale.Value);
-          // there is nothing to stop yet if Step is called before Run
+          // there is nothing to stop if Step is called outside of Run
           _rtDelayCtrl = CancellationTokenSource.CreateLinkedTokenSource(_stop?.Token ?? CancellationToken.None);
         }
       }

@@ -195,5 +195,131 @@ namespace SimSharp.Tests {
         });
       }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TestTimeSeriesMonitorReadBeforeFirstSample(bool collect) {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var stat = new TimeSeriesMonitor(env, collect: collect);
+      AssertIgnoresTimeBeforeFirstSample(env, stat);
+      stat.Reset();
+      AssertIgnoresTimeBeforeFirstSample(env, stat);
+    }
+
+    private static void AssertIgnoresTimeBeforeFirstSample(Simulation env, TimeSeriesMonitor stat) {
+      PassTime(env, 5);
+      Assert.Empty(stat.Series);
+      Assert.Equal(0, stat.Mean);
+      Assert.Equal(0, stat.Area);
+      Assert.Equal(0, stat.Variance);
+      stat.UpdateTo(4);
+      PassTime(env, 5);
+      Assert.Equal(4, stat.Mean);
+      Assert.Equal(20, stat.Area);
+      Assert.Equal(0, stat.Variance);
+      Assert.Equal(5, stat.TotalTimeD);
+    }
+
+    private static void PassTime(Simulation env, double duration) {
+      env.TimeoutD(duration);
+      env.Run();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TestTimeSeriesMonitorReactivate(bool collect) {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var stat = new TimeSeriesMonitor(env, 1, collect: collect);
+      PassTime(env, 5);
+      stat.Active = false;
+      stat.UpdateTo(3);
+      PassTime(env, 5); // is not included
+      stat.Active = true;
+      Assert.True(stat.Active);
+      PassTime(env, 5);
+      Assert.Equal(1, stat.Min);
+      Assert.Equal(3, stat.Max);
+      Assert.Equal(2, stat.Mean);
+      Assert.Equal(20, stat.Area);
+      Assert.Equal(10, stat.TotalTimeD);
+      Assert.Equal(collect ? new double[] { 1, 3 } : new double[0], stat.Series.Select(x => x.Level));
+    }
+
+    [Theory]
+    [InlineData(new double[] { 5, 3, 1, 2, 4 }, 1, 3, 5)]
+    [InlineData(new double[] { 4, 2, 1, 3 }, 1, 2.5, 4)]
+    [InlineData(new double[] { 7 }, 7, 7, 7)]
+    [InlineData(new double[0], double.NaN, double.NaN, double.NaN)]
+    public void TestSampleMonitorPercentiles(double[] data, double min, double median, double max) {
+      var stat = new SampleMonitor(collect: true);
+      foreach (var d in data) stat.Add(d);
+      Assert.Equal(min, stat.GetPercentile(0));
+      Assert.Equal(median, stat.GetPercentile(0.5));
+      Assert.Equal(max, stat.GetPercentile(1));
+    }
+
+    [Fact]
+    public void TestTimeSeriesMonitorIsUpToDateWhenRead() {
+      // each value is read first, because reading one may update the others
+      Assert.Equal(9, CreateMonitor(true).GetMedian());
+      Assert.Equal(1, CreateMonitor(true).GetPercentile(0.1));
+      Assert.Equal(12, CreateMonitor(true).TotalTimeD);
+      Assert.Equal(12, CreateMonitor(false).TotalTimeD);
+      Assert.Equal(TimeSpan.FromSeconds(12), CreateMonitor(true).TotalTime);
+
+      var updated = CreateMonitor(true);
+      Assert.Equal(92 / 12.0, updated.Mean, 14);
+      Assert.Equal(updated.Summarize(), CreateMonitor(true).Summarize());
+      updated = CreateMonitor(false);
+      Assert.Equal(92 / 12.0, updated.Mean, 14);
+      Assert.Equal(updated.Summarize(), CreateMonitor(false).Summarize());
+
+      // time is not included while the monitor is inactive
+      var inactive = CreateMonitor(true, env => PassTime(env, 7));
+      Assert.Equal(12, inactive.TotalTimeD);
+    }
+
+    /// <summary>
+    /// Creates a monitor that observed level 1 for 2 seconds, and 9 for 10 seconds
+    /// </summary>
+    private static TimeSeriesMonitor CreateMonitor(bool collect, Action<Simulation> whenInactive = null) {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var stat = new TimeSeriesMonitor(env, 1, collect: collect);
+      PassTime(env, 2);
+      stat.UpdateTo(9);
+      PassTime(env, 10);
+      if (whenInactive != null) {
+        stat.Active = false;
+        whenInactive(env);
+      }
+      return stat;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TestTimeSeriesMonitorReactivateAtSameTime(bool collect) {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var stat = new TimeSeriesMonitor(env, 1, collect: collect);
+      PassTime(env, 10);
+      stat.Active = false;
+      stat.Active = true; // no change
+      Assert.Equal(collect ? 1 : 0, stat.Series.Count());
+      stat.Active = false;
+      stat.UpdateTo(5);
+      stat.Active = true;
+      Assert.Equal(5, stat.Max);
+      PassTime(env, 10);
+      Assert.Equal(1, stat.Min);
+      Assert.Equal(5, stat.Max);
+      Assert.Equal(3, stat.Mean);
+      Assert.Equal(20, stat.TotalTimeD);
+      if (collect) {
+        Assert.Equal(new double[] { 1, 5 }, stat.Series.Select(x => x.Level));
+        Assert.Equal(new double[] { 10, 10 }, stat.Series.Select(x => x.Duration));
+      }
+    }
   }
 }

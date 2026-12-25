@@ -12,11 +12,20 @@ namespace SimSharp {
     public double Priority { get; private set; }
     public bool Preempt { get; private set; }
     public bool IsPreempted { get; internal set; }
+    /// <summary>
+    /// The time at which the resource was granted, or null if the request is still waiting.
+    /// </summary>
+    public DateTime? UsageSince { get; private set; }
 
     public PreemptiveRequest(Simulation environment, Action<Event> callback, Action<Event> disposeCallback, double priority = 1, bool preempt = false)
       : base(environment, callback, disposeCallback) {
       Priority = priority;
       Preempt = preempt;
+    }
+
+    public override void Succeed(object value = null, int priority = 0) {
+      base.Succeed(value, priority);
+      UsageSince = Environment.Now;
     }
 
     public int CompareTo(PreemptiveRequest other) {

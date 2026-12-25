@@ -259,5 +259,42 @@ namespace SimSharp.Tests {
       Assert.Equal(median, stat.GetPercentile(0.5));
       Assert.Equal(max, stat.GetPercentile(1));
     }
+
+    [Fact]
+    public void TestTimeSeriesMonitorIsUpToDateWhenRead() {
+      // each value is read first, because reading one may update the others
+      Assert.Equal(9, CreateMonitor(true).GetMedian());
+      Assert.Equal(1, CreateMonitor(true).GetPercentile(0.1));
+      Assert.Equal(12, CreateMonitor(true).TotalTimeD);
+      Assert.Equal(12, CreateMonitor(false).TotalTimeD);
+      Assert.Equal(TimeSpan.FromSeconds(12), CreateMonitor(true).TotalTime);
+
+      var updated = CreateMonitor(true);
+      Assert.Equal(92 / 12.0, updated.Mean, 14);
+      Assert.Equal(updated.Summarize(), CreateMonitor(true).Summarize());
+      updated = CreateMonitor(false);
+      Assert.Equal(92 / 12.0, updated.Mean, 14);
+      Assert.Equal(updated.Summarize(), CreateMonitor(false).Summarize());
+
+      // time is not included while the monitor is inactive
+      var inactive = CreateMonitor(true, env => PassTime(env, 7));
+      Assert.Equal(12, inactive.TotalTimeD);
+    }
+
+    /// <summary>
+    /// Creates a monitor that observed level 1 for 2 seconds, and 9 for 10 seconds
+    /// </summary>
+    private static TimeSeriesMonitor CreateMonitor(bool collect, Action<Simulation> whenInactive = null) {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var stat = new TimeSeriesMonitor(env, 1, collect: collect);
+      PassTime(env, 2);
+      stat.UpdateTo(9);
+      PassTime(env, 10);
+      if (whenInactive != null) {
+        stat.Active = false;
+        whenInactive(env);
+      }
+      return stat;
+    }
   }
 }

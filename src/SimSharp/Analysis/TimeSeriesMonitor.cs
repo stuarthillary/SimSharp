@@ -73,7 +73,13 @@ namespace SimSharp {
     /// </summary>
     public string Name { get; set; }
 
-    public double TotalTimeD { get; private set; }
+    public double TotalTimeD {
+      get {
+        if (!UpToDate) OnlineUpdate();
+        return totalTimeD;
+      }
+      private set => totalTimeD = value;
+    }
     public TimeSpan TotalTime { get { return env.ToTimeSpan(TotalTimeD); } }
 
     public double Min { get; private set; }
@@ -106,6 +112,7 @@ namespace SimSharp {
     private bool UpToDate { get { return !Active || !firstSampleObserved || env.NowD == lastUpdateTime; } }
 
     private double lastUpdateTime;
+    private double totalTimeD;
     private double variance;
 
     private bool firstSampleObserved;
@@ -151,6 +158,7 @@ namespace SimSharp {
     public double GetPercentile(double p) {
       if (p < 0 || p > 1) throw new ArgumentException("Percentile must be between 0 and 1", "p");
       if (!Collect) return double.NaN;
+      if (!UpToDate) OnlineUpdate();
       return GetPercentile(series, p);
     }
     private static double GetPercentile(IList<Entry> s, double p) {
@@ -267,9 +275,9 @@ namespace SimSharp {
         }
         area += (Current * duration);
         var oldMean = mean;
-        mean = oldMean + (Current - oldMean) * duration / (duration + TotalTimeD);
+        mean = oldMean + (Current - oldMean) * duration / (duration + totalTimeD);
         variance = variance + (Current - oldMean) * (Current - mean) * duration;
-        TotalTimeD += duration;
+        totalTimeD += duration;
       }
       lastUpdateTime = env.NowD;
     }
@@ -309,6 +317,7 @@ namespace SimSharp {
     /// in the first place.</param>
     /// <returns>A formatted string that provides a summary of the statistics.</returns>
     public string Summarize(bool withHistogram = true, int maxBins = 20, double? histMin = null, double? binWidth = null) {
+      if (!UpToDate) OnlineUpdate();
       var nozero = Collect ? series.Where(x => x.Level != 0 && x.Duration > 0).ToList() : new List<Entry>();
       var nozeromin = nozero.Count > 0 ? nozero.Min(x => x.Level) : double.NaN;
       var nozeromax = nozero.Count > 0 ? nozero.Max(x => x.Level) : double.NaN;

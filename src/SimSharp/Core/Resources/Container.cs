@@ -54,7 +54,7 @@ namespace SimSharp {
     public virtual ContainerPut Put(double amount) {
       if (amount < 0) throw new ArgumentException("Cannot put negative amount", "amount");
       if (amount > Capacity) throw new ArgumentException("Cannot put more than capacity", "amount");
-      var put = new ContainerPut(Environment, TriggerGet, amount);
+      var put = new ContainerPut(Environment, TriggerGet, CancelPut, amount);
       PutQueue.Enqueue(put);
       TriggerPut();
       return put;
@@ -63,7 +63,7 @@ namespace SimSharp {
     public virtual ContainerGet Get(double amount) {
       if (amount < 0) throw new ArgumentException("Cannot get negative amount", "amount");
       if (amount > Capacity) throw new ArgumentException("Cannot get more than capacity", "amount");
-      var get = new ContainerGet(Environment, TriggerPut, amount);
+      var get = new ContainerGet(Environment, TriggerPut, CancelGet, amount);
       GetQueue.Enqueue(get);
       TriggerGet();
       return get;
@@ -95,6 +95,20 @@ namespace SimSharp {
       var whenChange = new Event(Environment);
       WhenChangeQueue.Add(whenChange);
       return whenChange;
+    }
+
+    /// <summary>
+    /// Removes a put that is still waiting. The puts behind it may be able to proceed.
+    /// </summary>
+    protected virtual void CancelPut(Event @event) {
+      if (@event is ContainerPut put && !put.IsTriggered && PutQueue.TryRemove(put)) TriggerPut();
+    }
+
+    /// <summary>
+    /// Removes a get that is still waiting. The gets behind it may be able to proceed.
+    /// </summary>
+    protected virtual void CancelGet(Event @event) {
+      if (@event is ContainerGet get && !get.IsTriggered && GetQueue.TryRemove(get)) TriggerGet();
     }
 
     protected virtual void DoPut(ContainerPut put) {

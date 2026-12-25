@@ -32,5 +32,19 @@ namespace SimSharp {
       }
       return result;
     }
+
+    /// <summary>
+    /// Removes an item from a queue and keeps the order of the others.  O(n)
+    /// </summary>
+    /// <returns>True if the item was in the queue, false otherwise.</returns>
+    internal static bool TryRemove<T>(this Queue<T> queue, T item) where T : class {
+      var found = false;
+      for (var i = queue.Count; i > 0; i--) {
+        var current = queue.Dequeue();
+        if (ReferenceEquals(current, item)) found = true;
+        else queue.Enqueue(current);
+      }
+      return found;
+    }
   }
 }

@@ -8,15 +8,32 @@
 using System;
 
 namespace SimSharp {
-  public class StoreGet : Event {
+  public class StoreGet : Event, IDisposable {
+    private readonly Action<Event> disposeCallback;
     public DateTime Time { get; private set; }
     public Process Owner { get; set; }
 
     public StoreGet(Simulation environment, Action<Event> callback)
+      : this(environment, callback, null) { }
+    public StoreGet(Simulation environment, Action<Event> callback, Action<Event> disposeCallback)
       : base(environment) {
       CallbackList.Add(callback);
+      this.disposeCallback = disposeCallback;
       Time = environment.Now;
       Owner = environment.ActiveProcess;
+    }
+
+    /// <summary>
+    /// Cancels the event if it is still waiting. It will then never be triggered.
+    /// If it has already been triggered, this has no effect.
+    /// </summary>
+    /// <remarks>
+    /// The event may be triggered at the same time at which a process stops waiting for it.
+    /// Check <see cref="Event.IsTriggered"/> to see if it was successful, <see cref="Event.IsProcessed"/>
+    /// may still be false in this case.
+    /// </remarks>
+    public virtual void Dispose() {
+      disposeCallback?.Invoke(this);
     }
   }
 }

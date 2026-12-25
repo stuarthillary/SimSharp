@@ -296,5 +296,30 @@ namespace SimSharp.Tests {
       }
       return stat;
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TestTimeSeriesMonitorReactivateAtSameTime(bool collect) {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var stat = new TimeSeriesMonitor(env, 1, collect: collect);
+      PassTime(env, 10);
+      stat.Active = false;
+      stat.Active = true; // no change
+      Assert.Equal(collect ? 1 : 0, stat.Series.Count());
+      stat.Active = false;
+      stat.UpdateTo(5);
+      stat.Active = true;
+      Assert.Equal(5, stat.Max);
+      PassTime(env, 10);
+      Assert.Equal(1, stat.Min);
+      Assert.Equal(5, stat.Max);
+      Assert.Equal(3, stat.Mean);
+      Assert.Equal(20, stat.TotalTimeD);
+      if (collect) {
+        Assert.Equal(new double[] { 1, 5 }, stat.Series.Select(x => x.Level));
+        Assert.Equal(new double[] { 10, 10 }, stat.Series.Select(x => x.Duration));
+      }
+    }
   }
 }

@@ -49,14 +49,16 @@ namespace SimSharp {
       get { return active; }
       set {
         if (active == value) return;
-        if (firstSampleObserved && lastUpdateTime < env.NowD) {
+        if (firstSampleObserved) {
           if (value) {
             // enable it
             if (Current < Min) Min = Current;
             if (Current > Max) Max = Current;
 
+            // without a pause, the last entry can be continued if the level is still the same
+            if (Collect && (lastUpdateTime < env.NowD || series[series.Count - 1].Level != Current))
+              series.Add(new Entry { Date = env.NowD, Level = Current });
             lastUpdateTime = env.NowD;
-            if (Collect) series.Add(new Entry { Date = env.NowD, Level = Current });
           } else if (!value) {
             // disable it
             OnlineUpdate();

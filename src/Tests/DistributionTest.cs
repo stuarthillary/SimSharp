@@ -90,5 +90,16 @@ namespace SimSharp.Samples {
       Assert.InRange(samples.Average(), 4.9, 5.1);
       Assert.InRange(StdDev(samples), 2.8, 3.2);
     }
+
+    [Fact]
+    public void TestExponentialStdDev() {
+      var dist = new Exponential(5);
+      Assert.Equal(5, dist.StdDev);
+      Assert.InRange(StdDev(Draw(dist.Sample)), 4.9, 5.1);
+
+      var time = new ExponentialTime(Sec(5));
+      Assert.Equal(Sec(5), time.StdDev);
+      Assert.InRange(StdDev(Draw(r => time.Sample(r).TotalSeconds)), 4.9, 5.1);
+    }
   }
 }

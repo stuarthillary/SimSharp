@@ -512,7 +512,7 @@ namespace SimSharp {
   public class Exponential : Distribution<double> {
     private readonly double _mean;
     public double Mean => _mean;
-    public double StdDev => 1.0 / _mean;
+    public double StdDev => _mean;
 
     public Exponential(double mean) {
       if (mean <= 0) throw new ArgumentException("must be > 0", nameof(mean));
@@ -530,7 +530,7 @@ namespace SimSharp {
   public class ExponentialTime : Distribution<TimeSpan> {
     private readonly TimeSpan _mean;
     public TimeSpan Mean => _mean;
-    public TimeSpan StdDev => TimeSpan.FromSeconds(1.0 / _mean.TotalSeconds);
+    public TimeSpan StdDev => _mean;
 
     public ExponentialTime(TimeSpan mean) {
       if (mean <= TimeSpan.Zero) throw new ArgumentException("must be > TimeSpan.Zero", nameof(mean));

@@ -232,6 +232,111 @@ namespace SimSharp.Tests {
       Assert.Equal(env.StartDate + Ms(90), env.Now);
     }
 
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunIgnoresStopEventAfterStopAsync(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var evt = env.Timeout(Ms(50));
+      env.Timeout(Ms(20)).AddCallback(_ => env.StopAsync());
+      env.Timeout(Ms(90));
+
+      env.Run(evt);
+      Assert.Equal(env.StartDate + Ms(20), env.Now);
+      env.Run();
+      Assert.Equal(env.StartDate + Ms(90), env.Now);
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunIgnoresStopEventAfterException(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var evt = env.Timeout(Ms(50));
+      env.Timeout(Ms(20)).AddCallback(_ => throw new ApplicationException());
+      env.Timeout(Ms(90));
+
+      Assert.Throws<ApplicationException>(() => env.Run(evt));
+      env.Run();
+      Assert.Equal(env.StartDate + Ms(90), env.Now);
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunIgnoresStopEventTriggeredLater(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var evt = new Event(env);
+
+      Assert.Throws<InvalidOperationException>(() => env.Run(evt));
+      evt.Succeed();
+      env.Timeout(Ms(40));
+      env.Run();
+      Assert.True(evt.IsProcessed);
+      Assert.Equal(env.StartDate + Ms(40), env.Now);
+    }
+
+    public static IEnumerable<object[]> EarlyEndedTimedRuns() {
+      foreach (var type in SimulationTypes())
+        foreach (var lastEvent in new[] { 30, 90 }) // before and after the stop date
+          foreach (var growQueue in new[] { false, true })
+            yield return new object[] { type[0], lastEvent, growQueue };
+    }
+
+    [Theory]
+    [MemberData(nameof(EarlyEndedTimedRuns))]
+    public void TestRunIgnoresStopDateAfterStopAsync(Type type, int lastEvent, bool growQueue) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      env.Timeout(Ms(20)).AddCallback(_ => env.StopAsync());
+      env.Timeout(Ms(lastEvent));
+      if (growQueue) env.Timeout(Ms(10)).AddCallback(_ => {
+        for (var i = 0; i < 3000; i++) env.Timeout(Ms(15));
+      });
+
+      env.Run(Ms(50));
+      Assert.Equal(env.StartDate + Ms(20), env.Now);
+      env.Run();
+      Assert.Equal(env.StartDate + Ms(lastEvent), env.Now);
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunIgnoresStopDateAfterException(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      env.Timeout(Ms(20)).AddCallback(_ => throw new ApplicationException());
+      env.Timeout(Ms(30));
+
+      Assert.Throws<ApplicationException>(() => env.Run(Ms(50)));
+      env.Run();
+      Assert.Equal(env.StartDate + Ms(30), env.Now);
+    }
+
+    [Fact]
+    public void TestResetDuringTimedRunWithManyEvents() {
+      var env = new Simulation();
+      env.Timeout(Ms(10)).AddCallback(_ => {
+        for (var i = 0; i < 3000; i++) env.Timeout(Ms(5));
+        env.Reset(randomSeed: 1);
+        env.StopAsync();
+      });
+      env.Run(Ms(50));
+      Assert.Equal(env.StartDate, env.Now);
+      Assert.Equal(DateTime.MaxValue, env.Peek());
+    }
+
+    private class LockCheckingSimulation : ThreadSafeSimulation {
+      public bool AlwaysLocked { get; private set; } = true;
+
+      protected override EventQueueNode DoSchedule(DateTime date, Event @event, int priority = 0) {
+        AlwaysLocked &= Monitor.IsEntered(_locker);
+        return base.DoSchedule(date, @event, priority);
+      }
+    }
+
+    [Fact]
+    public void TestThreadSafeTimedRunSchedulesWithLock() {
+      var env = new LockCheckingSimulation();
+      env.Run(Ms(50));
+      Assert.True(env.AlwaysLocked);
+    }
+
     [Fact]
     public void TestReproducibility() {
       var env = new Simulation(randomSeed: 42);

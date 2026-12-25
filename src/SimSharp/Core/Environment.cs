@@ -1261,7 +1261,8 @@ namespace SimSharp {
           var next = ScheduleQ.First.PrimaryPriority;
           delay = next - base.Now;
           if (rtScale.Value != 1.0) delay = TimeSpan.FromMilliseconds(delay.TotalMilliseconds / rtScale.Value);
-          _rtDelayCtrl = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+          // there is nothing to stop yet if Step is called before Run
+          _rtDelayCtrl = CancellationTokenSource.CreateLinkedTokenSource(_stop?.Token ?? CancellationToken.None);
         }
       }
 

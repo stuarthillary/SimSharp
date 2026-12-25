@@ -175,6 +175,20 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void PseudoRealtimeStepWithoutRunTest() {
+      var env = new PseudoRealtimeSimulation();
+      var immediate = env.Timeout(TimeSpan.Zero);
+      var delayed = env.Timeout(TimeSpan.FromMilliseconds(50));
+      env.Step();
+      Assert.True(immediate.IsProcessed);
+      Assert.False(delayed.IsProcessed);
+      env.Step();
+      Assert.True(delayed.IsProcessed);
+      Assert.Equal(env.StartDate + TimeSpan.FromMilliseconds(50), env.Now);
+      Assert.Equal(2, env.ProcessedEvents);
+    }
+
+    [Fact]
     public void PseudoRealtimeEnvTestStopTest() {
       var sw = Stopwatch.StartNew();
       var env = new PseudoRealtimeSimulation();

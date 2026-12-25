@@ -1279,8 +1279,8 @@ namespace SimSharp {
     public override DateTime Now {
       get {
         lock (_timeLocker) {
-          if (!IsRunningInRealtime) return base.Now;
-          return base.Now + TimeSpan.FromMilliseconds(_rtDelayTime.Elapsed.TotalMilliseconds * RealtimeScale.Value);
+          // RealtimeScale may have been changed already, but it only applies to the next delay
+          return base.Now + ToModelTime(_rtDelayTime.Elapsed, _rtDelayScale);
         }
       }
       protected set => base.Now = value;
@@ -1288,6 +1288,11 @@ namespace SimSharp {
 
     protected CancellationTokenSource _rtDelayCtrl = null;
     protected Stopwatch _rtDelayTime = new Stopwatch();
+    private double _rtDelayScale = DefaultRealtimeScale; // the scale of the current delay
+
+    private static TimeSpan ToModelTime(TimeSpan wallClockTime, double scale) {
+      return TimeSpan.FromTicks((long)(wallClockTime.Ticks * scale));
+    }
 
 
     public PseudoRealtimeSimulation() : this(new DateTime(1970, 1, 1)) { }
@@ -1316,16 +1321,18 @@ namespace SimSharp {
       }
 
       if (delay > TimeSpan.Zero) {
-        _rtDelayTime.Start();
+        lock (_timeLocker) {
+          _rtDelayScale = rtScale.Value;
+          _rtDelayTime.Start();
+        }
         Task.Delay(delay, _rtDelayCtrl.Token).ContinueWith(_ => { }).Wait();
         _rtDelayTime.Stop();
-        var observed = _rtDelayTime.Elapsed;
+        var observed = _rtDelayTime.Elapsed; // in wall-clock time, same as delay
 
         lock (_locker) {
-          if (rtScale.Value != 1.0) observed = TimeSpan.FromMilliseconds(observed.TotalMilliseconds * rtScale.Value);
           if (_rtDelayCtrl.IsCancellationRequested && observed < delay) {
             lock (_timeLocker) {
-              Now = base.Now + observed;
+              Now = base.Now + ToModelTime(observed, rtScale.Value);
               _rtDelayTime.Reset();
             }
             return; // next event is not processed, step is not actually completed

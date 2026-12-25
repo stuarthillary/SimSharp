@@ -173,11 +173,36 @@ namespace SimSharp {
     public virtual object Run(DateTime until) {
       if (until <= Now) throw new InvalidOperationException("Simulation end date must lie in the future.");
       var stopEvent = new Event(this);
-      var node = DoSchedule(until, stopEvent);
+      var node = ScheduleStopEvent(until, stopEvent);
+      try {
+        return Run(stopEvent);
+      } finally {
+        // the run may have ended early, later runs should not stop at this date
+        if (!stopEvent.IsProcessed) Unschedule(node);
+      }
+    }
+
+    /// <summary>
+    /// Schedules the event that stops the simulation at a certain date.
+    /// </summary>
+    /// <param name="date">The date at which the simulation should stop.</param>
+    /// <param name="stopEvent">The event that stops the simulation.</param>
+    /// <returns>The node in the event queue.</returns>
+    protected virtual EventQueueNode ScheduleStopEvent(DateTime date, Event stopEvent) {
+      var node = DoSchedule(date, stopEvent);
       // stop event is always the first to execute at the given time
       node.InsertionIndex = -1;
       ScheduleQ.OnNodeUpdated(node);
-      return Run(stopEvent);
+      return node;
+    }
+
+    /// <summary>
+    /// Removes a node from the event queue. Nodes that are not in the queue are ignored.
+    /// </summary>
+    /// <param name="node">The node to remove.</param>
+    protected virtual void Unschedule(EventQueueNode node) {
+      // the queue may have been replaced by a smaller one in Reset
+      if (node.QueueIndex <= ScheduleQ.MaxSize) ScheduleQ.Remove(node);
     }
 
     protected CancellationTokenSource _stop = null;
@@ -203,8 +228,6 @@ namespace SimSharp {
         if (stopEvent.IsProcessed) {
           return stopEvent.Value;
         }
-        // an earlier run may have ended before the event was processed
-        stopEvent.RemoveCallback(StopSimulation);
         stopEvent.AddCallback(StopSimulation);
       }
       OnRunStarted();
@@ -214,7 +237,13 @@ namespace SimSharp {
           Step();
           stop = ScheduleQ.Count == 0 || _stop.IsCancellationRequested;
         }
-      } catch (StopSimulationException e) { OnRunFinished(); return e.Value; }
+      } catch (StopSimulationException e) {
+        OnRunFinished();
+        return e.Value;
+      } finally {
+        // the run may have ended early, later runs should not stop at this event
+        if (stopEvent != null && !stopEvent.IsProcessed) stopEvent.RemoveCallback(StopSimulation);
+      }
       OnRunFinished();
       if (stopEvent == null) return null;
       if (!_stop.IsCancellationRequested && !stopEvent.IsTriggered) throw new InvalidOperationException("No scheduled events left but \"until\" event was not triggered.");
@@ -1105,6 +1134,18 @@ namespace SimSharp {
       }
     }
 
+    protected override EventQueueNode ScheduleStopEvent(DateTime date, Event stopEvent) {
+      lock (_locker) {
+        return base.ScheduleStopEvent(date, stopEvent);
+      }
+    }
+
+    protected override void Unschedule(EventQueueNode node) {
+      lock (_locker) {
+        base.Unschedule(node);
+      }
+    }
+
     /// <summary>
     /// Run until a certain event is processed.
     /// </summary>
@@ -1119,8 +1160,6 @@ namespace SimSharp {
         if (stopEvent.IsProcessed) {
           return stopEvent.Value;
         }
-        // an earlier run may have ended before the event was processed
-        stopEvent.RemoveCallback(StopSimulation);
         stopEvent.AddCallback(StopSimulation);
       }
       OnRunStarted();
@@ -1135,7 +1174,13 @@ namespace SimSharp {
             stop = ScheduleQ.Count == 0 || _stop.IsCancellationRequested;
           }
         }
-      } catch (StopSimulationException e) { OnRunFinished(); return e.Value; }
+      } catch (StopSimulationException e) {
+        OnRunFinished();
+        return e.Value;
+      } finally {
+        // the run may have ended early, later runs should not stop at this event
+        if (stopEvent != null && !stopEvent.IsProcessed) stopEvent.RemoveCallback(StopSimulation);
+      }
       OnRunFinished();
       if (stopEvent == null) return null;
       if (!_stop.IsCancellationRequested && !stopEvent.IsTriggered) throw new InvalidOperationException("No scheduled events left but \"until\" event was not triggered.");

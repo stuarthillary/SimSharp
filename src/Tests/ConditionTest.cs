@@ -198,5 +198,105 @@ namespace SimSharp.Tests {
       Assert.True(evt.IsProcessed);
       Assert.Equal(0, env.NowD);
     }
+
+    private class ObservableEvent : Event {
+      public int Callbacks { get { return CallbackList.Count; } }
+      public ObservableEvent(Simulation env) : base(env) { }
+    }
+
+    private static IEnumerable<Event> WaitForAll(IEnumerable<Func<Event>> events) {
+      foreach (var e in events) yield return e();
+    }
+
+    [Theory]
+    [InlineData("a | t")]
+    [InlineData("a | b | t")]
+    [InlineData("a & b | t")]
+    [InlineData("(a | b) & a | t")]
+    public void TestConditionsDoNotAccumulateCallbacks(string condition) {
+      var env = new Simulation();
+      var a = new ObservableEvent(env);
+      var b = new ObservableEvent(env);
+      env.Process(WaitForAll(Enumerable.Range(0, 100).Select(_ => new Func<Event>(() => {
+        var t = env.TimeoutD(1);
+        switch (condition) {
+          case "a | t": return a | t;
+          case "a | b | t": return a | b | t;
+          case "a & b | t": return a & b | t;
+          default: return (a | b) & a | t;
+        }
+      }))));
+      env.Run();
+      Assert.Equal(100, env.NowD);
+      // a single callback remains to recognize a failure
+      Assert.InRange(a.Callbacks, 0, 1);
+      Assert.InRange(b.Callbacks, 0, 1);
+    }
+
+    [Fact]
+    public void TestRunUntilConditionDoesNotAccumulateCallbacks() {
+      var env = new Simulation();
+      var a = new ObservableEvent(env);
+      for (var i = 0; i < 10; i++) env.Run(a | env.TimeoutD(1));
+      Assert.Equal(10, env.NowD);
+      Assert.InRange(a.Callbacks, 0, 1);
+    }
+
+    [Fact]
+    public void TestNestedConditionIsReused() {
+      var env = new Simulation();
+      var both = env.TimeoutD(1.5) & env.TimeoutD(2.5);
+      var time = 0.0;
+      env.Process(WaitForAll(new Func<Event>[] {
+        () => both | env.TimeoutD(1),
+        () => both | env.TimeoutD(1),
+        () => both | env.TimeoutD(10),
+        () => { time = env.NowD; return env.TimeoutD(0); }
+      }));
+      env.Run();
+      Assert.Equal(2.5, time);
+      Assert.Equal(2, both.Value.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TestNestedConditionResumesWhenAwaited(bool nested) {
+      var env = new Simulation();
+      var both = env.TimeoutD(2) & env.TimeoutD(3);
+      var time = 0.0;
+      env.Process(WaitForAll(new Func<Event>[] {
+        () => both | env.TimeoutD(1),
+        () => env.TimeoutD(4), // both events are processed in the meantime
+        () => nested ? both | env.TimeoutD(10) : both,
+        () => { time = env.NowD; return env.TimeoutD(0); }
+      }));
+      env.Run();
+      Assert.Equal(5, time);
+      Assert.Equal(2, both.Value.Count);
+    }
+
+    [Fact]
+    public void TestNestedConditionStaysActiveForOthers() {
+      var env = new Simulation();
+      var both = env.TimeoutD(2) & env.TimeoutD(3);
+      var time = 0.0;
+      env.Process(WaitForAll(new Func<Event>[] { () => both | env.TimeoutD(1) }));
+      both.AddCallback(_ => time = env.NowD);
+      env.Run();
+      Assert.Equal(3, time);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TestFailureAfterConditionIsReported(bool nested) {
+      var env = new Simulation();
+      var a = new Event(env);
+      env.Process(WaitForAll(new Func<Event>[] { () => nested ? a | new Event(env) | env.TimeoutD(1) : a | env.TimeoutD(1) }));
+      env.TimeoutD(5).AddCallback(_ => a.Fail());
+      Assert.Throws<InvalidOperationException>(() => env.Run());
+      Assert.Equal(5, env.NowD);
+    }
   }
 }

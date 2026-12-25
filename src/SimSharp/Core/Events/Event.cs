@@ -164,6 +164,32 @@ namespace SimSharp {
       CallbackList.Remove(callback);
     }
 
+    private bool throwsLateFailure;
+    /// <summary>
+    /// Removes the callback of a condition that does not wait for this event anymore.
+    /// If the event fails later, it still causes the simulation to crash. For this, a
+    /// single callback is shared among all conditions that this event was part of.
+    /// </summary>
+    internal void LeaveCondition(Action<Event> check) {
+      RemoveCallback(check);
+      if (throwsLateFailure) return;
+      throwsLateFailure = true;
+      CallbackList.Add(ThrowLateFailure);
+    }
+
+    /// <summary>
+    /// Whether there are callbacks other than those that conditions use internally.
+    /// </summary>
+    internal bool HasCallbacksExcept(int internalCallbacks) {
+      return CallbackList.Count > internalCallbacks + (throwsLateFailure ? 1 : 0);
+    }
+
+    internal static void ThrowLateFailure(Event @event) {
+      if (!@event.IsOk) throw new InvalidOperationException(
+@"Errors that happen after the condition has been triggered will not be
+handled by the condition and cause the simulation to crash.");
+    }
+
     /// <summary>
     /// This method processes the event, that is, it calls all the callbacks.
     /// When it finishes it will be marked IsProcessed and cannot be processed

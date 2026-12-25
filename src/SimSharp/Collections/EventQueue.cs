@@ -12,7 +12,7 @@ namespace SimSharp {
   /// </remarks>
   public sealed class EventQueue : IEnumerable<EventQueueNode> {
     private int _numNodes;
-    private readonly EventQueueNode[] _nodes;
+    private EventQueueNode[] _nodes;
     private long _numNodesEverEnqueued;
 
     /// <summary>
@@ -243,6 +243,22 @@ namespace SimSharp {
         //Now bubble formerLastNode (which is no longer the last node) up or down as appropriate
         OnNodeUpdated(formerLastNode);
       }
+    }
+
+    /// <summary>
+    /// Resizes the queue so that it can hold more nodes. All currently enqueued nodes remain in the queue
+    /// and keep their order, including their <see cref="EventQueueNode.InsertionIndex"/>.  O(n)
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="maxNodes"/> is smaller than 1 or smaller than the number of enqueued nodes.
+    /// </exception>
+    /// <param name="maxNodes">The new maximum number of nodes that can be enqueued.</param>
+    public void Resize(int maxNodes) {
+      if (maxNodes < 1 || maxNodes < _numNodes)
+        throw new ArgumentException("The queue size must be at least 1 and must not be smaller than the number of enqueued nodes.", nameof(maxNodes));
+      var newArray = new EventQueueNode[maxNodes + 1];
+      Array.Copy(_nodes, newArray, _numNodes + 1);
+      _nodes = newArray;
     }
 
     public IEnumerator<EventQueueNode> GetEnumerator() {

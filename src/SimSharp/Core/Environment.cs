@@ -63,6 +63,20 @@ namespace SimSharp {
     public TextWriter Logger { get; set; }
     public int ProcessedEvents { get; protected set; }
 
+    /// <summary>
+    /// Whether an <see cref="UnhandledFailureException"/> is thrown when an event or
+    /// process fails and nothing handles the failure. By default, this is false and
+    /// such failures are ignored.
+    /// </summary>
+    /// <remarks>
+    /// A failure is handled when a process or a condition waits for the event. A process that
+    /// ends without calling <see cref="SimSharp.Process.HandleFault"/> fails as well, which again needs
+    /// to be handled. Callbacks may use <see cref="Event.Defuse"/> to mark a failure as handled.
+    ///
+    /// The exception is also thrown by <see cref="Run(Event)"/> when the given event fails.
+    /// </remarks>
+    public bool ThrowOnUnhandledFailure { get; set; }
+
     public Simulation() : this(new DateTime(1970, 1, 1)) { }
     public Simulation(TimeSpan? defaultStep) : this(new DateTime(1970, 1, 1), defaultStep) { }
     public Simulation(int randomSeed, TimeSpan? defaultStep = null) : this(new DateTime(1970, 1, 1), randomSeed, defaultStep) { }
@@ -239,6 +253,7 @@ namespace SimSharp {
         }
       } catch (StopSimulationException e) {
         OnRunFinished();
+        ThrowIfFailed(stopEvent);
         return e.Value;
       } finally {
         // the run may have ended early, later runs should not stop at this event
@@ -298,6 +313,15 @@ namespace SimSharp {
     /// </remarks>
     public virtual DateTime Peek() {
       return ScheduleQ.Count > 0 ? ScheduleQ.First.PrimaryPriority : DateTime.MaxValue;
+    }
+
+    /// <summary>
+    /// Reports the failure of the event that stopped the simulation.
+    /// </summary>
+    private protected void ThrowIfFailed(Event stopEvent) {
+      if (!ThrowOnUnhandledFailure || stopEvent == null || !stopEvent.HasFailed) return;
+      stopEvent.Defuse(); // do not report it again when the simulation continues
+      throw new UnhandledFailureException(stopEvent);
     }
 
     protected virtual void StopSimulation(Event @event) {
@@ -1176,6 +1200,7 @@ namespace SimSharp {
         }
       } catch (StopSimulationException e) {
         OnRunFinished();
+        ThrowIfFailed(stopEvent);
         return e.Value;
       } finally {
         // the run may have ended early, later runs should not stop at this event

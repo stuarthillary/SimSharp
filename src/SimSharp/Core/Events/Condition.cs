@@ -13,6 +13,12 @@ namespace SimSharp {
   /// <summary>
   /// Conditions are events that execute when any or all of its sub-events are executed.
   /// </summary>
+  /// <remarks>
+  /// Once a condition has been processed, it is removed from those of its sub-events that
+  /// have not been processed. If a sub-event is a condition itself and nothing else is waiting
+  /// for it, it is suspended. It continues, and considers all events that were processed in the
+  /// meantime, when something is waiting for it again. Until then, it will not be triggered.
+  /// </remarks>
   public abstract class Condition : Event {
 
     public new OrderedDictionary Value {
@@ -45,18 +51,61 @@ namespace SimSharp {
 
     protected void Check(Event @event) {
       if (IsTriggered || IsProcessed) {
-        if (!@event.IsOk) throw new InvalidOperationException(
-@"Errors that happen after the condition has been triggered will not be
-handled by the condition and cause the simulation to crash.");
+        ThrowLateFailure(@event);
         return;
       }
       FiredEvents.Add(@event);
 
-      if (!@event.IsOk)
+      if (!@event.IsOk) {
+        @event.Defuse(); // the failure is passed on to this condition
         Fail(@event.Value);
-      else if (Evaluate()) {
+      } else if (Evaluate()) {
         Succeed();
       }
+    }
+
+    public override void Process() {
+      try {
+        base.Process();
+      } finally {
+        // the condition is processed again if the simulation was stopped in between its callbacks
+        if (IsProcessed) Detach();
+      }
+    }
+
+    private bool suspended;
+
+    private void Detach() {
+      foreach (var @event in Events) {
+        if (@event.IsProcessed) continue;
+        @event.LeaveCondition(Check);
+        // CollectValues is always among the callbacks of a condition
+        if (@event is Condition condition && condition.IsAlive && !condition.suspended && !condition.HasCallbacksExcept(1)) {
+          condition.suspended = true;
+          condition.Detach();
+        }
+      }
+    }
+
+    private void Resume() {
+      if (!suspended) return;
+      suspended = false;
+      var fired = new HashSet<Event>(FiredEvents);
+      foreach (var @event in Events) {
+        if (fired.Contains(@event)) continue;
+        if (@event.IsProcessed) Check(@event);
+        else @event.AddCallback(Check);
+      }
+    }
+
+    public override void AddCallback(Action<Event> callback) {
+      base.AddCallback(callback);
+      Resume();
+    }
+
+    public override void AddCallbacks(IEnumerable<Action<Event>> callbacks) {
+      base.AddCallbacks(callbacks);
+      Resume();
     }
 
     protected virtual IEnumerable<KeyValuePair<object, object>> GetValues() {

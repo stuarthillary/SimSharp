@@ -53,6 +53,16 @@ static void Main(string[] args) {
 //The time is 6
 ```
 
+#### Failures
+
+Events and processes may fail, e.g., by calling `env.ActiveProcess.Fail(cause)`. A process that waits for a failed event has to call `HandleFault()`, otherwise it fails itself. By default, a failure is ignored if nothing is waiting for the event. Mistakes in a model are easier to find when such failures are reported:
+
+```csharp
+var env = new Simulation() { ThrowOnUnhandledFailure = true };
+```
+
+In this case, `Run` throws an `UnhandledFailureException`. Callbacks that handle a failure need to call `Defuse()` on the event.
+
 ### Resources
 
 Resources in a model describe shared items that processes may compete for or which are used to achieve communication between processes. The standard resources provided by Sim# can be distinguished into three categories:

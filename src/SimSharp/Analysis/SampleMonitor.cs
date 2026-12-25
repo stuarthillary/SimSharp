@@ -94,6 +94,7 @@ namespace SimSharp {
       if (s.Count == 0) return double.NaN;
       var n = s.Count * p;
       var k = (int)Math.Ceiling(n);
+      if (k == 0) return s.Min();
       if (n < k)
         return s.OrderBy(x => x).Skip(k - 1).First();
       return s.OrderBy(x => x).Skip(k - 1).Take(2).Average();

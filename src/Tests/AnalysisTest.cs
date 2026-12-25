@@ -246,5 +246,18 @@ namespace SimSharp.Tests {
       Assert.Equal(10, stat.TotalTimeD);
       Assert.Equal(collect ? new double[] { 1, 3 } : new double[0], stat.Series.Select(x => x.Level));
     }
+
+    [Theory]
+    [InlineData(new double[] { 5, 3, 1, 2, 4 }, 1, 3, 5)]
+    [InlineData(new double[] { 4, 2, 1, 3 }, 1, 2.5, 4)]
+    [InlineData(new double[] { 7 }, 7, 7, 7)]
+    [InlineData(new double[0], double.NaN, double.NaN, double.NaN)]
+    public void TestSampleMonitorPercentiles(double[] data, double min, double median, double max) {
+      var stat = new SampleMonitor(collect: true);
+      foreach (var d in data) stat.Add(d);
+      Assert.Equal(min, stat.GetPercentile(0));
+      Assert.Equal(median, stat.GetPercentile(0.5));
+      Assert.Equal(max, stat.GetPercentile(1));
+    }
   }
 }

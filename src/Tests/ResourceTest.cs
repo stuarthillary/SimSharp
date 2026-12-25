@@ -1323,6 +1323,35 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void TestPreemptionTimes() {
+      var env = new Simulation();
+      var interruptTime = new SampleMonitor(collect: true);
+      var res = new PreemptiveResource(env) { InterruptTime = interruptTime };
+      var usage = new List<string>();
+      env.Process(PreemptionTimesProcess(env, res, usage, "A", start: 0, priority: 1, duration: 3));
+      env.Process(PreemptionTimesProcess(env, res, usage, "B", start: 0, priority: 4, duration: 10)); // has to wait for A
+      env.Process(PreemptionTimesProcess(env, res, usage, "C", start: 7, priority: 3, duration: 10)); // preempts B
+      env.Process(PreemptionTimesProcess(env, res, usage, "D", start: 9, priority: 2, duration: 1)); // preempts C
+      env.Run();
+      Assert.Equal(new[] { "A 0-3", "B 3-7 preempted", "C 7-9 preempted", "D 9-10" }, usage);
+      Assert.Equal(new[] { 4.0, 2.0 }, interruptTime.Samples);
+    }
+
+    private IEnumerable<Event> PreemptionTimesProcess(Simulation env, PreemptiveResource res, List<string> usage, string name, double start, double priority, double duration) {
+      yield return env.TimeoutD(start);
+      using (var req = res.Request(priority, preempt: true)) {
+        if (!req.IsTriggered) Assert.Null(req.UsageSince);
+        yield return req;
+        var since = env.Now;
+        Assert.Equal(since, req.UsageSince);
+        yield return env.TimeoutD(duration);
+        var preempted = env.ActiveProcess.HandleFault();
+        if (preempted) Assert.Equal(since, ((Preempted)env.ActiveProcess.Value).UsageSince);
+        usage.Add($"{name} {env.ToDouble(since - env.StartDate)}-{env.NowD}{(preempted ? " preempted" : "")}");
+      }
+    }
+
+    [Fact]
     public void TestResourcePoolCanceledRequests() {
       var env = new Simulation();
       var pool = new ResourcePool(env, new object[] { 1, 2 });

@@ -47,6 +47,10 @@ namespace SimSharp {
     public ISampleMonitor LeadTime { get; set; }
     public ISampleMonitor WaitingTime { get; set; }
     public ISampleMonitor BreakOffTime { get; set; }
+    /// <summary>
+    /// For each preempted request, the time that it had been using the resource until it was preempted.
+    /// This does not include the time that it had to wait for the resource.
+    /// </summary>
     public ISampleMonitor InterruptTime { get; set; }
 
     public PreemptiveResource(Simulation environment, int capacity = 1) {
@@ -114,10 +118,11 @@ namespace SimSharp {
         // MaxItems are the least important according to priorty, time, and preemption flag
         var preempt = Users.MaxItems(x => x).Last();
         if (preempt.CompareTo(request) > 0) {
-          InterruptTime?.Add(Environment.ToDouble(Environment.Now - request.Time));
+          var usageSince = preempt.UsageSince.Value; // all users have been granted the resource
+          InterruptTime?.Add(Environment.ToDouble(Environment.Now - usageSince));
           preempt.IsPreempted = true;
           Users.Remove(preempt);
-          preempt.Owner?.Interrupt(new Preempted(request.Owner, preempt.Time));
+          preempt.Owner?.Interrupt(new Preempted(request.Owner, usageSince));
         }
       }
       if (Users.Count < Capacity) {

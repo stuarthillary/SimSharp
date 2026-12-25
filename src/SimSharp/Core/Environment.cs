@@ -156,9 +156,7 @@ namespace SimSharp {
     protected virtual EventQueueNode DoSchedule(DateTime date, Event @event, int priority = 0) {
       if (ScheduleQ.MaxSize == ScheduleQ.Count) {
         // the capacity has to be adjusted, there are more events in the queue than anticipated
-        var oldSchedule = ScheduleQ;
-        ScheduleQ = new EventQueue(ScheduleQ.MaxSize * 2);
-        foreach (var e in oldSchedule) ScheduleQ.Enqueue(e.PrimaryPriority, e.Event, e.SecondaryPriority);
+        ScheduleQ.Resize(ScheduleQ.MaxSize * 2);
       }
       return ScheduleQ.Enqueue(date, @event, priority);
     }

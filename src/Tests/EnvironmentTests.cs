@@ -326,5 +326,83 @@ namespace SimSharp.Tests {
       _testOutputHelper.WriteLine($"{elapsed} should be at or close to {TimeSpan.FromSeconds(1)}");
       env.SetVirtualtime();
     }
+
+    [Fact]
+    public void TestSameTimeEventsStayInOrderWhenQueueGrows() {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var rnd = new System.Random(1);
+      var actual = new List<int>();
+      var expected = new List<int>();
+      // exceeds the initial queue capacity (1024) more than once
+      for (var i = 0; i < 3000; i++) {
+        if (rnd.Next(2) == 0) {
+          var id = i;
+          expected.Add(id);
+          env.TimeoutD(50).AddCallback(_ => actual.Add(id));
+        } else env.TimeoutD(rnd.Next(1, 50));
+      }
+      env.Run();
+      Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void TestPrioritiesAreKeptWhenQueueGrows() {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var rnd = new System.Random(1);
+      var actual = new List<int>();
+      var scheduled = new List<Tuple<int, int>>();
+      for (var i = 0; i < 3000; i++) {
+        var id = i;
+        var priority = rnd.Next(-1, 2);
+        scheduled.Add(Tuple.Create(id, priority));
+        var evt = new Event(env);
+        evt.AddCallback(_ => actual.Add(id));
+        env.Schedule(TimeSpan.FromSeconds(5), evt, priority);
+      }
+      env.Run();
+      // OrderBy is stable, i.e. events of the same priority remain in the order in which they were scheduled
+      Assert.Equal(scheduled.OrderBy(x => x.Item2).Select(x => x.Item1), actual);
+    }
+
+    [Fact]
+    public void TestEventsAtStopTimeAreNotProcessedWhenQueueGrows() {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var processedAtStop = 0;
+      var processedBefore = 0;
+      // the queue has to grow after the stop event has been scheduled
+      env.TimeoutD(1).AddCallback(_ => {
+        for (var i = 0; i < 3000; i++) {
+          if (i % 2 == 0) env.TimeoutD(4).AddCallback(__ => processedAtStop++);
+          else env.TimeoutD(3).AddCallback(__ => processedBefore++);
+        }
+      });
+      env.RunD(5);
+      Assert.Equal(5, env.NowD);
+      Assert.Equal(1500, processedBefore);
+      Assert.Equal(0, processedAtStop);
+      env.Run();
+      Assert.Equal(1500, processedAtStop);
+    }
+
+    [Fact]
+    public void TestEventQueueResize() {
+      var queue = new EventQueue(2);
+      var date = new DateTime(2000, 1, 1);
+      var second = queue.Enqueue(date, null);
+      var third = queue.Enqueue(date, null);
+      queue.Resize(4);
+      Assert.Equal(4, queue.MaxSize);
+      Assert.Equal(2, queue.Count);
+      Assert.True(queue.Contains(second));
+      Assert.True(queue.Contains(third));
+      var fourth = queue.Enqueue(date, null);
+      var first = queue.Enqueue(date.AddDays(-1), null);
+      Assert.Throws<ArgumentException>(() => queue.Resize(3));
+      Assert.True(queue.IsValidQueue());
+      Assert.Same(first, queue.Dequeue());
+      Assert.Same(second, queue.Dequeue());
+      Assert.Same(third, queue.Dequeue());
+      Assert.Same(fourth, queue.Dequeue());
+    }
   }
 }

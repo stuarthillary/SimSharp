@@ -50,6 +50,10 @@ namespace SimSharp {
     /// If a process is interrupted the iterator method needs to call HandleFault()
     /// before continuing to yield further events.
     /// </summary>
+    /// <remarks>
+    /// A process that has not started yet will start normally and is interrupted when it
+    /// yields for the first time.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">This is thrown in three conditions:
     ///  - If the process has already been triggered.
     ///  - If the process attempts to interrupt itself.
@@ -64,6 +68,12 @@ namespace SimSharp {
       interruptEvent.AddCallback(DeliverInterrupt);
       interruptEvent.Fail(cause, priority);
 
+      if (IsWaitingToStart) {
+        // The process has to start first. It is detached from the event that it yields then.
+        Target.AddCallback(_ => DetachFromTarget());
+        return;
+      }
+
       // Detach right away, so that the process is not resumed by its target if
       // that is processed at the same time, but before the interrupt.
       DetachFromTarget();
@@ -72,10 +82,19 @@ namespace SimSharp {
     private void DeliverInterrupt(Event interruptEvent) {
       // The process may have ended since the interrupt was requested.
       if (IsTriggered) return;
+      if (IsWaitingToStart) {
+        // The interrupt has a higher priority than the start of the process.
+        Target.AddCallback(_ => DeliverInterrupt(interruptEvent));
+        return;
+      }
       // The process may have yielded another event since the interrupt was requested,
       // e.g. in response to an earlier interrupt at the same time.
       DetachFromTarget();
       Resume(interruptEvent);
+    }
+
+    private bool IsWaitingToStart {
+      get { return Target is Initialize && !Target.IsProcessed; }
     }
 
     private void DetachFromTarget() {

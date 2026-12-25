@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 
 namespace SimSharp.Tests {
@@ -311,6 +312,68 @@ namespace SimSharp.Tests {
       yield return env.TimeoutD(1);
       victim.Interrupt("first");
       victim.Interrupt("second");
+    }
+
+    [Theory]
+    [InlineData(0, 10, new[] { 0 }, new[] { "start@0", "interrupt@0", "timeout@10" })]
+    [InlineData(5, 10, new[] { 0 }, new[] { "start@0", "interrupt@0", "timeout@10" })] // interrupt before start
+    [InlineData(0, 0, new[] { 5 }, new[] { "start@0", "interrupt@0", "timeout@0" })] // interrupt after the first timeout
+    [InlineData(0, 10, new[] { 0, 0 }, new[] { "start@0", "interrupt@0", "interrupt@0" })]
+    [InlineData(5, 10, new[] { 0, 0 }, new[] { "start@0", "interrupt@0", "interrupt@0" })]
+    [InlineData(3, 10, new[] { 0, 5 }, new[] { "start@0", "interrupt@0", "interrupt@0" })]
+    public void TestInterruptBeforeStart(int startPriority, double delay, int[] interruptPriorities, string[] expected) {
+      var env = new Simulation(defaultStep: TimeSpan.FromSeconds(1));
+      var log = new List<string>();
+      var causes = new List<object>();
+      var victim = env.Process(StartLogger(env, delay, log, causes), startPriority);
+      for (var i = 0; i < interruptPriorities.Length; i++) victim.Interrupt(i, interruptPriorities[i]);
+      env.Run();
+      Assert.Equal(expected, log);
+      Assert.Equal(Enumerable.Range(0, interruptPriorities.Length).Cast<object>(), causes);
+      Assert.True(victim.IsOk);
+    }
+
+    private IEnumerable<Event> StartLogger(Simulation env, double delay, List<string> log, List<object> causes) {
+      Assert.False(env.ActiveProcess.HandleFault());
+      log.Add("start@" + env.NowD);
+      for (var i = 0; i < 2; i++) {
+        yield return env.TimeoutD(delay);
+        if (env.ActiveProcess.HandleFault()) {
+          log.Add("interrupt@" + env.NowD);
+          causes.Add(env.ActiveProcess.Value);
+        } else log.Add("timeout@" + env.NowD);
+      }
+    }
+
+    [Fact]
+    public void TestInterruptBeforeStartKeepsOrder() {
+      var env = new Simulation();
+      var log = new List<string>();
+      var first = env.Process(EndImmediately(() => log.Add("first")));
+      env.Process(EndImmediately(() => log.Add("second")));
+      first.Interrupt();
+      env.Run();
+      Assert.Equal(new[] { "first", "second" }, log);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void TestInterruptBeforeStartIsIgnoredWhenProcessEndsImmediately(int startPriority) {
+      var env = new Simulation();
+      var started = 0;
+      var process = env.Process(EndImmediately(() => started++), startPriority);
+      process.Interrupt();
+      process.Interrupt();
+      env.Run();
+      Assert.Equal(1, started);
+      Assert.True(process.IsProcessed);
+      Assert.True(process.IsOk);
+    }
+
+    private IEnumerable<Event> EndImmediately(Action action) {
+      action();
+      yield break;
     }
 
     [Fact]

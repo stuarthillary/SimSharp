@@ -140,14 +140,15 @@ namespace SimSharp {
           BreakOffTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
           release.Succeed();
           ReleaseQueue.Dequeue();
+        } else {
+          DoRelease(release);
+          if (release.IsTriggered) {
+            ReleaseQueue.Dequeue();
+            TriggerWhenAny();
+            TriggerWhenFull();
+            TriggerWhenChange();
+          } else break;
         }
-        DoRelease(release);
-        if (release.IsTriggered) {
-          ReleaseQueue.Dequeue();
-          TriggerWhenAny();
-          TriggerWhenFull();
-          TriggerWhenChange();
-        } else break;
       }
       Utilization?.UpdateTo(InUse / (double)Capacity);
       WIP?.UpdateTo(InUse + RequestQueue.Count);

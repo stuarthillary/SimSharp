@@ -191,6 +191,9 @@ namespace SimSharp {
     /// 
     /// For real-time based termination, you can also call <see cref="StopAsync"/> which sets a flag indicating the simulation
     /// to stop before processing the next event.
+    /// 
+    /// If processes started to wait on <paramref name="stopEvent"/> after this method was called, they are
+    /// resumed when the simulation continues. Until then, the event is not marked as processed.
     /// </remarks>
     /// <param name="stopEvent">The event that stops the simulation.</param>
     /// <returns></returns>
@@ -200,6 +203,8 @@ namespace SimSharp {
         if (stopEvent.IsProcessed) {
           return stopEvent.Value;
         }
+        // an earlier run may have ended before the event was processed
+        stopEvent.RemoveCallback(StopSimulation);
         stopEvent.AddCallback(StopSimulation);
       }
       OnRunStarted();
@@ -1114,6 +1119,8 @@ namespace SimSharp {
         if (stopEvent.IsProcessed) {
           return stopEvent.Value;
         }
+        // an earlier run may have ended before the event was processed
+        stopEvent.RemoveCallback(StopSimulation);
         stopEvent.AddCallback(StopSimulation);
       }
       OnRunStarted();

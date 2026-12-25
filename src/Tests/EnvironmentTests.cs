@@ -123,6 +123,115 @@ namespace SimSharp.Tests {
       });
     }
 
+    public static IEnumerable<object[]> SimulationTypes() {
+      yield return new object[] { typeof(Simulation) };
+      yield return new object[] { typeof(ThreadSafeSimulation) };
+      yield return new object[] { typeof(PseudoRealtimeSimulation) };
+    }
+
+    // times are in milliseconds, because PseudoRealtimeSimulation runs in realtime
+    private static TimeSpan Ms(double ms) => TimeSpan.FromMilliseconds(ms);
+
+    private static IEnumerable<Event> WaitLate(Simulation env, Func<Event> target, List<string> log, string name) {
+      yield return env.Timeout(Ms(10)); // start waiting only after Run has been called
+      yield return target();
+      var result = env.ActiveProcess.HandleFault() ? "interrupted" : "resumed";
+      log.Add($"{name} {result} at {(env.Now - env.StartDate).TotalMilliseconds}");
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunEventResumesLateWaiters(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var log = new List<string>();
+      var evt = new Timeout(env, Ms(50), "spam");
+      evt.AddCallback(_ => log.Add("early"));
+      env.Process(WaitLate(env, () => evt, log, "A"));
+      env.Process(WaitLate(env, () => evt, log, "B"));
+      env.Timeout(Ms(50), priority: 1).AddCallback(_ => log.Add("same time"));
+
+      Assert.Equal("spam", env.Run(evt));
+      Assert.Equal(new[] { "early" }, log);
+      Assert.False(evt.IsProcessed);
+      Assert.Equal(env.StartDate + Ms(50), env.Peek());
+
+      // the remaining callbacks come first, even before urgent events
+      env.Timeout(TimeSpan.Zero, priority: -10).AddCallback(_ => log.Add("urgent"));
+      env.Run();
+      Assert.Equal(new[] { "early", "A resumed at 50", "B resumed at 50", "urgent", "same time" }, log);
+      Assert.True(evt.IsProcessed);
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunEventTwiceWithLateWaiter(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var log = new List<string>();
+      var evt = new Timeout(env, Ms(50), "spam");
+      env.Process(WaitLate(env, () => evt, log, "A"));
+
+      Assert.Equal("spam", env.Run(evt));
+      Assert.Empty(log);
+      Assert.Equal("spam", env.Run(evt));
+      Assert.Equal(new[] { "A resumed at 50" }, log);
+      Assert.True(evt.IsProcessed);
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunEventTriggersLateCondition(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var log = new List<string>();
+      var evt = env.Timeout(Ms(50));
+      env.Process(WaitLate(env, () => evt | env.Timeout(Ms(100)), log, "A"));
+
+      env.Run(evt);
+      env.Run();
+      Assert.Equal(new[] { "A resumed at 50" }, log);
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunEventInterruptLateWaiter(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var log = new List<string>();
+      var evt = env.Timeout(Ms(50));
+      var process = env.Process(WaitLate(env, () => evt, log, "A"));
+
+      env.Run(evt);
+      process.Interrupt();
+      env.Run();
+      Assert.Equal(new[] { "A interrupted at 50" }, log);
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunEventWithoutLateWaiters(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var evt = env.Timeout(Ms(50));
+
+      env.Run(evt);
+      Assert.True(evt.IsProcessed);
+      Assert.Equal(DateTime.MaxValue, env.Peek()); // nothing is scheduled again
+    }
+
+    [Theory]
+    [MemberData(nameof(SimulationTypes))]
+    public void TestRunEventAgainAfterStopAsyncStopsOnce(Type type) {
+      var env = (Simulation)Activator.CreateInstance(type);
+      var evt = env.Timeout(Ms(50));
+      env.Timeout(Ms(20)).AddCallback(_ => env.StopAsync());
+      env.Timeout(Ms(90));
+
+      env.Run(evt);
+      Assert.Equal(env.StartDate + Ms(20), env.Now);
+      env.Run(evt);
+      Assert.Equal(env.StartDate + Ms(50), env.Now);
+      Assert.True(evt.IsProcessed);
+      env.Run();
+      Assert.Equal(env.StartDate + Ms(90), env.Now);
+    }
+
     [Fact]
     public void TestReproducibility() {
       var env = new Simulation(randomSeed: 42);

@@ -169,13 +169,27 @@ namespace SimSharp {
     /// When it finishes it will be marked IsProcessed and cannot be processed
     /// again.
     /// </summary>
+    /// <remarks>
+    /// If a callback stops the simulation (<see cref="StopSimulationException"/>),
+    /// the callbacks after it have not been called yet. In this case, the event is
+    /// not marked IsProcessed, but scheduled again so that the remaining callbacks
+    /// are the first to be called when the simulation continues.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">When the event has already
     /// been processed.</exception>
     public virtual void Process() {
       if (IsProcessed) throw new InvalidOperationException("Event has already been processed.");
       IsProcessed = true;
-      for (var i = 0; i < CallbackList.Count; i++)
-        CallbackList[i](this);
+      var i = 0;
+      try {
+        for (; i < CallbackList.Count; i++)
+          CallbackList[i](this);
+      } catch (StopSimulationException) when (i < CallbackList.Count - 1) {
+        CallbackList.RemoveRange(0, i + 1);
+        IsProcessed = false;
+        Environment.Schedule(this, int.MinValue);
+        throw;
+      }
       CallbackList = null;
     }
 

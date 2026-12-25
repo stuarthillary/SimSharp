@@ -686,7 +686,7 @@ namespace SimSharp {
     public static double Sample(IRandom random, double mean, double stdev) {      
       var sigma = Math.Sqrt(Math.Log(stdev * stdev / (mean * mean) + 1));
       var mu = Math.Log(mean) - 0.5 * sigma * sigma;
-      return Normal.Sample(random, mu, sigma);
+      return Math.Exp(Normal.Sample(random, mu, sigma));
     }
 
     /// <summary>
@@ -745,7 +745,7 @@ namespace SimSharp {
     public static TimeSpan Sample(IRandom random, TimeSpan mean, TimeSpan stdev) {      
       var sigma = Math.Sqrt(Math.Log(stdev.TotalSeconds * stdev.TotalSeconds / (mean.TotalSeconds * mean.TotalSeconds) + 1));
       var mu = Math.Log(mean.TotalSeconds) - 0.5 * sigma * sigma;
-      return TimeSpan.FromSeconds(Normal.Sample(random, mu, sigma));
+      return TimeSpan.FromSeconds(Math.Exp(Normal.Sample(random, mu, sigma)));
     }
 
     /// <summary>

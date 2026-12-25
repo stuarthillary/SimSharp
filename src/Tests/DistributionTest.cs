@@ -77,5 +77,18 @@ namespace SimSharp.Samples {
       Assert.Equal(mode, time.Mean.TotalSeconds, 3);
       Assert.InRange(Draw(r => time.Sample(r).TotalSeconds).Average(), mode - 0.05, mode + 0.05);
     }
+
+    [Fact]
+    public void TestLogNormalStaticSample() {
+      var samples = Draw(r => LogNormal.Sample(r, 5, 3));
+      Assert.True(samples.Min() > 0);
+      Assert.InRange(samples.Average(), 4.9, 5.1);
+      Assert.InRange(StdDev(samples), 2.8, 3.2);
+
+      samples = Draw(r => LogNormalTime.Sample(r, Sec(5), Sec(3)).TotalSeconds);
+      Assert.True(samples.Min() > 0);
+      Assert.InRange(samples.Average(), 4.9, 5.1);
+      Assert.InRange(StdDev(samples), 2.8, 3.2);
+    }
   }
 }

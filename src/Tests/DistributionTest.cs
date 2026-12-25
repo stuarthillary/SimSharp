@@ -5,6 +5,9 @@
  */
 #endregion
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Xunit;
 
@@ -38,6 +41,41 @@ namespace SimSharp.Samples {
         file.Write(sb.ToString());
       }
       Assert.True(System.IO.File.Exists("distribution.csv"));
+    }
+  }
+
+  public class DistributionTests {
+    private const int Samples = 200000;
+
+    private static double[] Draw(Func<IRandom, double> sample) {
+      var random = new PcgRandom(1);
+      return Enumerable.Range(0, Samples).Select(_ => sample(random)).ToArray();
+    }
+
+    private static double StdDev(IReadOnlyCollection<double> values) {
+      var mean = values.Average();
+      return Math.Sqrt(values.Sum(x => (x - mean) * (x - mean)) / values.Count);
+    }
+
+    private static TimeSpan Sec(double seconds) => TimeSpan.FromSeconds(seconds);
+
+    [Theory]
+    [InlineData(0, 4, 2)]
+    [InlineData(2, 10, 6)]
+    [InlineData(10, 20, 15)]
+    [InlineData(-4, 4, 0)]
+    [InlineData(-10, -2, -6)]
+    public void TestTriangularDefaultMode(double lower, double upper, double mode) {
+      var dist = new Triangular(lower, upper);
+      Assert.Equal(mode, dist.Mode, 10);
+      Assert.Equal(mode, dist.Mean, 10); // symmetric
+      Assert.InRange(Draw(dist.Sample).Average(), mode - 0.05, mode + 0.05);
+      Assert.Equal(Triangular.Sample(new PcgRandom(1), lower, upper), dist.Sample(new PcgRandom(1)), 10);
+
+      var time = new TriangularTime(Sec(lower), Sec(upper));
+      Assert.Equal(Sec(mode), time.Mode);
+      Assert.Equal(mode, time.Mean.TotalSeconds, 3);
+      Assert.InRange(Draw(r => time.Sample(r).TotalSeconds).Average(), mode - 0.05, mode + 0.05);
     }
   }
 }

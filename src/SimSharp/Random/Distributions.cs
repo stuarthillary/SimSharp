@@ -443,7 +443,7 @@ namespace SimSharp {
     public double Mean => (_lower + _upper + _mode) / 3.0;
     public double StdDev => Math.Sqrt((_lower * _lower + _upper * _upper + _mode * _mode  - _lower * _upper - _lower * _mode - _upper * _mode) / 18.0);
 
-    public Triangular(double lower, double upper) : this(lower, upper, (upper - lower) / 2.0) { }
+    public Triangular(double lower, double upper) : this(lower, upper, lower + (upper - lower) / 2.0) { }
     public Triangular(double lower, double upper, double mode) {
       if (lower >= upper) throw new ArgumentException("must be smaller than upper", nameof(lower));
       if (mode < lower || mode > upper) throw new ArgumentException($"must be in the interval [{lower};{upper}]", nameof(mode));
@@ -480,7 +480,7 @@ namespace SimSharp {
     public TimeSpan Mean => TimeSpan.FromSeconds((_lower + _upper + _mode).TotalSeconds / 3.0);
     public TimeSpan StdDev => TimeSpan.FromSeconds(Math.Sqrt((_lower.TotalSeconds * _lower.TotalSeconds + _upper.TotalSeconds * _upper.TotalSeconds + _mode.TotalSeconds * _mode.TotalSeconds  - _lower.TotalSeconds * _upper.TotalSeconds - _lower.TotalSeconds * _mode.TotalSeconds - _upper.TotalSeconds * _mode.TotalSeconds) / 18.0));
 
-    public TriangularTime(TimeSpan lower, TimeSpan upper) : this(lower, upper, TimeSpan.FromSeconds(0.5 * (upper - lower).TotalSeconds)) { }
+    public TriangularTime(TimeSpan lower, TimeSpan upper) : this(lower, upper, lower + TimeSpan.FromTicks((upper - lower).Ticks / 2)) { }
     public TriangularTime(TimeSpan lower, TimeSpan upper, TimeSpan mode) {
       if (lower >= upper) throw new ArgumentException("must be smaller than upper", nameof(lower));
       if (mode < lower || mode > upper) throw new ArgumentException($"must be in the interval [{lower};{upper}]", nameof(mode));

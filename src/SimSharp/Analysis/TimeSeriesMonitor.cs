@@ -103,7 +103,7 @@ namespace SimSharp {
     public double Current { get; private set; }
     double INumericMonitor.Last { get { return Current; } }
 
-    private bool UpToDate { get { return !Active || env.NowD == lastUpdateTime; } }
+    private bool UpToDate { get { return !Active || !firstSampleObserved || env.NowD == lastUpdateTime; } }
 
     private double lastUpdateTime;
     private double variance;

@@ -195,5 +195,35 @@ namespace SimSharp.Tests {
         });
       }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TestTimeSeriesMonitorReadBeforeFirstSample(bool collect) {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var stat = new TimeSeriesMonitor(env, collect: collect);
+      AssertIgnoresTimeBeforeFirstSample(env, stat);
+      stat.Reset();
+      AssertIgnoresTimeBeforeFirstSample(env, stat);
+    }
+
+    private static void AssertIgnoresTimeBeforeFirstSample(Simulation env, TimeSeriesMonitor stat) {
+      PassTime(env, 5);
+      Assert.Empty(stat.Series);
+      Assert.Equal(0, stat.Mean);
+      Assert.Equal(0, stat.Area);
+      Assert.Equal(0, stat.Variance);
+      stat.UpdateTo(4);
+      PassTime(env, 5);
+      Assert.Equal(4, stat.Mean);
+      Assert.Equal(20, stat.Area);
+      Assert.Equal(0, stat.Variance);
+      Assert.Equal(5, stat.TotalTimeD);
+    }
+
+    private static void PassTime(Simulation env, double duration) {
+      env.TimeoutD(duration);
+      env.Run();
+    }
   }
 }

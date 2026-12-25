@@ -101,5 +101,29 @@ namespace SimSharp.Samples {
       Assert.Equal(Sec(5), time.StdDev);
       Assert.InRange(StdDev(Draw(r => time.Sample(r).TotalSeconds)), 4.9, 5.1);
     }
+
+    [Theory]
+    [InlineData(2, 10)]
+    [InlineData(-3, 4)]
+    [InlineData(5, 6)] // only a single value
+    public void TestUniformDiscreteStatistics(int lower, int upperExclusive) {
+      var dist = new UniformDiscrete(lower, upperExclusive);
+      var values = Enumerable.Range(lower, upperExclusive - lower).Select(x => (double)x).ToArray();
+      Assert.Equal(values.Average(), dist.Mean, 10);
+      Assert.Equal(StdDev(values), dist.StdDev, 10);
+      Assert.Equal(dist.Mean, dist.MeanTime.TotalSeconds, 3);
+      Assert.Equal(dist.StdDev, dist.StdDevTime.TotalSeconds, 3);
+      Assert.InRange(Draw(r => dist.Sample(r)).Average(), dist.Mean - 0.05, dist.Mean + 0.05);
+    }
+
+    [Fact]
+    public void TestUniformDiscreteStatisticsLargeRange() {
+      var dist = new UniformDiscrete(int.MinValue, int.MaxValue);
+      Assert.Equal(-1, dist.Mean);
+      Assert.Equal(uint.MaxValue / Math.Sqrt(12), dist.StdDev, 0);
+
+      dist = new UniformDiscrete(int.MaxValue - 2, int.MaxValue);
+      Assert.Equal(int.MaxValue - 1.5, dist.Mean);
+    }
   }
 }

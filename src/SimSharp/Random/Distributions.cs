@@ -415,8 +415,14 @@ namespace SimSharp {
     public int Lower => _lower;
     public int Upper => _upper;
 
-    public double Mean => 0.5 * (_upper - _lower);
-    public double StdDev => Math.Sqrt(((_upper - _lower + 1) * (_upper - _lower + 1) - 1) / 12.0);
+    // the upper bound is exclusive
+    public double Mean => 0.5 * ((double)_lower + _upper - 1);
+    public double StdDev {
+      get {
+        var n = (double)_upper - _lower;
+        return Math.Sqrt((n * n - 1) / 12.0);
+      }
+    }
     public TimeSpan MeanTime => TimeSpan.FromSeconds(Mean);
     public TimeSpan StdDevTime => TimeSpan.FromSeconds(StdDev);
 

@@ -70,6 +70,7 @@ namespace SimSharp {
     }
 
     private void DeliverInterrupt(Event interruptEvent) {
+      interruptEvent.Defuse();
       // The process may have ended since the interrupt was requested.
       if (IsTriggered) return;
       // The process may have yielded another event since the interrupt was requested,
@@ -110,6 +111,7 @@ namespace SimSharp {
          * we know that the error was not handled. It is assumed the error is handled if
          * HandleFault() is called on the environment's ActiveProcess which will reset the
          * flag. */
+          @event.Defuse(); // from here on it is a failure of this process
           IsOk = false;
           Value = @event.Value;
 

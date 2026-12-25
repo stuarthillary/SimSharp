@@ -56,9 +56,10 @@ namespace SimSharp {
       }
       FiredEvents.Add(@event);
 
-      if (!@event.IsOk)
+      if (!@event.IsOk) {
+        @event.Defuse(); // the failure is passed on to this condition
         Fail(@event.Value);
-      else if (Evaluate()) {
+      } else if (Evaluate()) {
         Succeed();
       }
     }

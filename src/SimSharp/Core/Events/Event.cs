@@ -61,6 +61,17 @@ namespace SimSharp {
     /// </summary>
     public bool IsTriggered { get; protected set; }
 
+    /// <summary>
+    /// Whether the failure of this event is considered to be handled.
+    /// See <see cref="Simulation.ThrowOnUnhandledFailure"/>.
+    /// </summary>
+    public bool IsDefused { get; private set; }
+
+    /// <summary>
+    /// Events may also be scheduled without being triggered, these have not failed.
+    /// </summary>
+    internal bool HasFailed { get { return IsTriggered && !IsOk; } }
+
     public Event(Simulation environment) {
       Environment = environment;
       CallbackList = new List<Action<Event>>();
@@ -83,6 +94,7 @@ namespace SimSharp {
     public virtual void Trigger(Event @event, int priority = 0) {
       if (IsTriggered)
         throw new InvalidOperationException("Event has already been triggered.");
+      if (!@event.IsOk) @event.Defuse(); // the failure is passed on to this event
       IsOk = @event.IsOk;
       Value = @event.Value;
       IsTriggered = true;
@@ -127,6 +139,16 @@ namespace SimSharp {
       Value = value;
       IsTriggered = true;
       Environment.Schedule(this, priority);
+    }
+
+    /// <summary>
+    /// Marks the failure of this event as handled. This is only necessary for callbacks
+    /// that handle a failure. Processes and conditions that wait for the event do this
+    /// automatically.
+    /// See <see cref="Simulation.ThrowOnUnhandledFailure"/>.
+    /// </summary>
+    public void Defuse() {
+      IsDefused = true;
     }
 
     /// <summary>
@@ -203,6 +225,8 @@ handled by the condition and cause the simulation to crash.");
     /// </remarks>
     /// <exception cref="InvalidOperationException">When the event has already
     /// been processed.</exception>
+    /// <exception cref="UnhandledFailureException">When the event failed, the failure was not
+    /// handled, and <see cref="Simulation.ThrowOnUnhandledFailure"/> is true.</exception>
     public virtual void Process() {
       if (IsProcessed) throw new InvalidOperationException("Event has already been processed.");
       IsProcessed = true;
@@ -217,6 +241,8 @@ handled by the condition and cause the simulation to crash.");
         throw;
       }
       CallbackList = null;
+      if (HasFailed && !IsDefused && Environment.ThrowOnUnhandledFailure)
+        throw new UnhandledFailureException(this);
     }
 
     public static Condition operator &(Event event1, Event event2) {

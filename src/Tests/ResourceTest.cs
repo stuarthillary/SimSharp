@@ -1371,5 +1371,31 @@ namespace SimSharp.Tests {
       yield return pool.Release(req2);
       yield return pool.Release(req1);
     }
+
+    [Fact]
+    public void TestPriorityResourceCanceledRequests() {
+      var env = new Simulation();
+      var breakOffTime = new SampleMonitor(collect: true);
+      var res = new PriorityResource(env) { BreakOffTime = breakOffTime };
+      var log = new List<string>();
+      env.Process(ImpatientPriorityResourceProcess(env, res, log, "A", priority: 1, patience: 1));
+      env.Process(ImpatientPriorityResourceProcess(env, res, log, "B", priority: 2, patience: 2)); // first in the queue
+      env.Process(ImpatientPriorityResourceProcess(env, res, log, "C", priority: 3, patience: 9));
+      env.Process(ImpatientPriorityResourceProcess(env, res, log, "D", priority: 4, patience: 3)); // last in the queue
+      env.Run();
+      Assert.Equal(new[] { "A served at 0", "B gave up at 2", "D gave up at 3", "C served at 5" }, log);
+      Assert.Equal(new[] { 2.0, 3.0 }, breakOffTime.Samples);
+      Assert.Equal(0, res.InUse);
+    }
+
+    private IEnumerable<Event> ImpatientPriorityResourceProcess(Simulation env, PriorityResource res, List<string> log, string name, double priority, double patience) {
+      using (var req = res.Request(priority)) {
+        yield return req | env.TimeoutD(patience);
+        if (req.IsProcessed) {
+          log.Add($"{name} served at {env.NowD}");
+          yield return env.TimeoutD(5);
+        } else log.Add($"{name} gave up at {env.NowD}");
+      }
+    }
   }
 }

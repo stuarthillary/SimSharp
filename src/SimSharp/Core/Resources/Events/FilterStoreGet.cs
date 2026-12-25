@@ -12,7 +12,9 @@ namespace SimSharp {
     public Func<object, bool> Filter { get; private set; }
 
     public FilterStoreGet(Simulation environment, Action<Event> callback, Func<object, bool> filter)
-      : base(environment, callback) {
+      : this(environment, callback, null, filter) { }
+    public FilterStoreGet(Simulation environment, Action<Event> callback, Action<Event> disposeCallback, Func<object, bool> filter)
+      : base(environment, callback, disposeCallback) {
       Filter = filter;
     }
   }

@@ -82,6 +82,19 @@ A *Store* contains a discrete set of heterogeneous items that can be added to an
 
 A *Container* contains a continuous amount of some substance. Again, the substance may be stocked in the container and consumed.
 
+A process may stop waiting for a resource, store, or container. The request should then be canceled, otherwise it remains in the queue and is still fulfilled later. This is done by disposing it, e.g., at the end of a `using` block:
+
+  ```csharp
+using (var get = store.Get()) {
+  yield return get | env.Timeout(TimeSpan.FromMinutes(5));
+  if (get.IsTriggered) {
+    // use get.Value
+  }
+} // canceled if it is still waiting
+  ```
+
+For stores and containers, disposing a completed put or get has no effect. Use `IsTriggered` to check if it was successful, because the item may be handed over at the same time as the timeout occurs. In this case `IsProcessed` may still be false.
+
 In any case, it is simple to extend the standard resources given that the code is open source. The classes are of moderate complexity, e.g. the *Resource* class is described in about 200 lines of code.
 
 ### Environments

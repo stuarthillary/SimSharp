@@ -77,14 +77,14 @@ namespace SimSharp {
     }
 
     public virtual StorePut Put(object item) {
-      var put = new StorePut(Environment, TriggerGet, item);
+      var put = new StorePut(Environment, TriggerGet, CancelPut, item);
       PutQueue.Enqueue(put);
       TriggerPut();
       return put;
     }
 
     public virtual FilterStoreGet Get(Func<object, bool> filter = null) {
-      var get = new FilterStoreGet(Environment, TriggerPut, filter ?? TrueFunc);
+      var get = new FilterStoreGet(Environment, TriggerPut, CancelGet, filter ?? TrueFunc);
       GetQueue.AddLast(get);
       TriggerGet();
       return get;
@@ -121,6 +121,20 @@ namespace SimSharp {
       var whenChange = new Event(Environment);
       WhenChangeQueue.Add(whenChange);
       return whenChange;
+    }
+
+    /// <summary>
+    /// Removes a put that is still waiting. The puts behind it may be able to proceed.
+    /// </summary>
+    protected virtual void CancelPut(Event @event) {
+      if (@event is StorePut put && !put.IsTriggered && PutQueue.TryRemove(put)) TriggerPut();
+    }
+
+    /// <summary>
+    /// Removes a get that is still waiting. The gets behind it may be able to proceed.
+    /// </summary>
+    protected virtual void CancelGet(Event @event) {
+      if (@event is FilterStoreGet get && !get.IsTriggered && GetQueue.Remove(get)) TriggerGet();
     }
 
     protected virtual void DoPut(StorePut put) {

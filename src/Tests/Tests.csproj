@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- .NET Framework runs the tests against the net462 build of the library -->
+    <!-- .NET Framework runs the tests against the netstandard2.0 build of the library -->
     <TargetFrameworks>$(AppTargetFramework)</TargetFrameworks>
     <TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">$(TargetFrameworks);net48</TargetFrameworks>
     <Version>3.4</Version>

@@ -125,5 +125,48 @@ namespace SimSharp.Samples {
       dist = new UniformDiscrete(int.MaxValue - 2, int.MaxValue);
       Assert.Equal(int.MaxValue - 1.5, dist.Mean);
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(500)]
+    [InlineData(1000)] // the product of the uniform numbers is too small for a double
+    [InlineData(20000)]
+    public void TestErlangLargeK(int k) {
+      var random = new PcgRandom(1);
+      var n = 2000000 / Math.Max(k, 100);
+      var tolerance = 5 * Math.Sqrt(k) / Math.Sqrt(n); // five standard errors
+
+      var dist = new Erlang(k, 2);
+      Assert.InRange(dist.Sample(random, n).Average(), (k - tolerance) / 2, (k + tolerance) / 2);
+
+      var time = new ErlangTime(k, Sec(3));
+      Assert.InRange(time.Sample(random, n).Average(x => x.TotalSeconds), (k - tolerance) * 3, (k + tolerance) * 3);
+    }
+
+    [Fact]
+    public void TestErlangSamplesOfSmallKAreUnchanged() {
+      // results of existing models should remain the same
+      var random = new PcgRandom(1);
+      var reference = new PcgRandom(1);
+      for (var k = 1; k <= 400; k++) {
+        var prod = 1.0;
+        for (var i = 0; i < k; i++) prod *= 1.0 - reference.NextDouble();
+        Assert.Equal(-Math.Log(prod) / 0.7, Erlang.Sample(random, k, 0.7));
+      }
+    }
+
+    [Fact]
+    public void TestErlangTimeUsesMeanOfPhases() {
+      var dist = new ErlangTime(3, TimeSpan.FromMinutes(5));
+      Assert.Equal(15, dist.Mean.TotalMinutes, 6);
+      Assert.Equal(5 * Math.Sqrt(3), dist.StdDev.TotalMinutes, 3);
+      var samples = Draw(r => dist.Sample(r).TotalMinutes);
+      Assert.InRange(samples.Average(), 14.9, 15.1);
+      Assert.InRange(StdDev(samples), 8.5, 8.8);
+
+      // a single phase is an exponential distribution
+      Assert.Equal(new ExponentialTime(Sec(7)).Sample(new PcgRandom(1)).TotalSeconds,
+        new ErlangTime(1, Sec(7)).Sample(new PcgRandom(1)).TotalSeconds, 2);
+    }
   }
 }

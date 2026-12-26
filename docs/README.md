@@ -8,9 +8,11 @@ The documentation covers the following aspects:
   + [Resources](#resources)
   + [Samples](#samples)
   + [Environments](#environments)
+  + [Simulation Time](#simulation-time)
   + [Distributions](#distributions)
 * [Monitoring](#monitoring)
   + [Reports](#reports)
+* [Upgrading from 3.4](#upgrading-from-34)
 
 
 ## Introduction
@@ -128,6 +130,49 @@ These methods are thread safe and may be called from different threads.
 
 Obtaining the current simulation time using `Now` in realtime mode will account for the duration that the simulation is sleeping. Thus, calling this property from a different thread will always receive the actual simulation time, i.e., the time of the last event plus the elapsed time.
 
+### Simulation Time
+
+The simulation clock counts integer ticks since the start of the simulation. There are three ways to work with it:
+
+| | Current time | Delay | Run |
+|---|---|---|---|
+| Calendar | `env.Now` (`DateTime`) | `env.Timeout(TimeSpan)` | `env.Run(TimeSpan)`, `env.Run(DateTime)` |
+| D-API | `env.NowD` (`double`) | `env.TimeoutD(double)` | `env.RunD(double)` |
+| Ticks | `env.NowT` (`SimTime`) | `env.Timeout(SimDuration)` | `env.Run(SimDuration)`, `env.Run(SimTime)` |
+
+`NowT` is the exact time, `Now` and `NowD` are derived from it. `SimTime` is a point in time and `SimDuration` is a length of time, so `Run(SimTime)` runs *until* a time and `Run(SimDuration)` runs *for* a duration. All three may be mixed in the same model.
+
+#### Choosing the Tick Size
+
+By default, a tick is 100ns long, which is the resolution of `DateTime`. A different length can be given as first argument:
+
+```csharp
+var env = new Simulation(TimeUnit.Nanosecond, defaultStep: TimeUnit.Microsecond, random: new PcgRandom(42));
+env.TimeoutD(1.5);               // 1.5us = 1500 ticks
+env.Timeout(new SimDuration(3)); // 3 ticks = 3ns
+env.Run();                       // env.NowT is 1500, env.NowD is 1.5
+```
+
+The *tick size* is the resolution of the clock, while the *default step* is the unit of the D-API. They are independent, e.g., a model may use minutes in the D-API and still have a resolution of microseconds. When a tick size is given, the default step is equal to the tick size unless specified. Without a tick size, the default step is one second.
+
+`TimeUnit` provides units from `Picosecond` to `Day`. Other lengths can be created with `TimeUnit.FromTimeSpan`. `ThreadSafeSimulation` and `PseudoRealtimeSimulation` have the same constructor.
+
+Methods such as `env.ToDuration(TimeSpan)`, `env.ToTimeSpan(SimDuration)`, and `env.ToDateTime(SimTime)` convert between the representations.
+
+#### Rounding
+
+* Times and delays are rounded to the closest tick, midpoints are rounded away from zero.
+* Positive delays given as `TimeSpan` or `double` take at least one tick. Otherwise, a process that repeatedly waits for a short time would never advance the clock. A delay of exactly 0 remains 0. This rule does not apply to simulations that are created without a tick size.
+
+Choose a tick size that is much shorter than the delays in your model. With a tick size of one minute, a delay of one second takes one minute.
+
+#### Limits
+
+* The clock has a range of 2^63 ticks. This is about 292 years for nanoseconds, but only 106 days for picoseconds. An `OverflowException` is thrown when an event is scheduled beyond that.
+* `Now` is rounded to 100ns if the ticks are shorter. It throws an `ArgumentOutOfRangeException` if the time is beyond the year 9999, `NowT` and `NowD` can still be used in this case.
+* `NowD` is a `double` and cannot distinguish individual ticks after 2^53 ticks. This is about 104 days for nanoseconds and 2.5 hours for picoseconds. It also affects the durations in a `TimeSeriesMonitor`.
+* In a `PseudoRealtimeSimulation`, the part of a tick that has already passed is lost whenever a delay is interrupted, e.g., because an earlier event is scheduled or the speed is changed. Avoid coarse ticks in this environment.
+
 ### Distributions
 Starting from Sim# 3.4, distributions are included as classes. This allows parameterizing processes with the actual distributions instead of having to predetermine the distribution within the process. For instance, a process that describes a customer arrival can now be specified and instantiated with different distribution types, e.g., exponential, triangular, and others. Creating a distribution is easy and cheap. For best readability, it is advised to include `SimSharp.Distributions` in the using section as a `using static`.
 
@@ -153,6 +198,23 @@ namespace MyApplication {
   }
 }
 ```
+
+#### Distributions of Ticks
+
+Distributions of `TimeSpan` have a resolution of 100ns. If the clock has shorter ticks, use distributions of `SimDuration` instead. Their parameters are given in ticks and their samples are whole ticks:
+
+```csharp
+var env = new Simulation(TimeUnit.Picosecond);
+env.Timeout(EXP(new SimDuration(250)));    // mean of 250ps
+env.Timeout(POS(EXP(new SimDuration(5)))); // at least one tick
+env.Timeout(TICKS(ERL(3, 0.02)));          // Erlang with a rate of 0.02 per tick
+```
+
+`UNIF`, `TRI`, `EXP`, `N`, `LNORM2`, `CAUCHY`, `POS`, and `NEG` accept `SimDuration`. `TICKS` rounds the samples of any other distribution of `double`. Alternatively, `env.TimeoutD` accepts distributions of `double` in units of the default step.
+
+Samples may be rounded to 0 ticks, which is not changed by `Timeout`. Use `POS` to reject these samples.
+
+The random number generators of Sim# create 2^32 different values. Thus, if a distribution covers more ticks than that, not every tick can be sampled.
 
 ### Samples
 
@@ -253,3 +315,21 @@ var report = Report.CreateBuilder(env)
   .Build();
 ```
 
+## Upgrading from 3.4
+
+Models that only use the simulation do not need to be changed, and they produce the same results as before. This applies as long as the simulation is created without a tick size. Adding one may change the results, because delays given as `double` are rounded differently.
+
+Code that extends Sim# may need to be adapted:
+
+| Sim# 3.4 | Now |
+|---|---|
+| Override `Now`, or set it in a derived simulation | Use `NowT` |
+| Override `Peek()` | Override `PeekT()` |
+| Override `Run(DateTime)` or `Run(TimeSpan)` | Override `Run(SimTime)` or `Run(SimDuration)` |
+| Override `Schedule(TimeSpan, Event, int)` | Override `Schedule(SimDuration, Event, int)` |
+| `DoSchedule` and `ScheduleStopEvent` with a `DateTime` | Use a `SimTime` |
+| `EventQueue` and `EventQueueNode` with `DateTime` priorities | Use `SimTime` priorities |
+| `new Preempted(by, usageSince)` | `new Preempted(environment, by, usageSince)` with a `SimTime` |
+| `StoreItem.AdmissionDate` | `StoreItem.AdmissionTime`, which is a `SimTime` |
+
+In addition, a delay that ends after the year 9999 is now accepted. An exception is only thrown when the date is read, e.g., by `Now`.

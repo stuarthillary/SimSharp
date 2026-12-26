@@ -35,7 +35,7 @@ namespace SimSharp {
     public static CauchyTime CAUCHY(TimeSpan x0, double gamma) => new CauchyTime(x0, gamma);
     public static Weibull WEI(double alpha, double beta) => new Weibull(alpha, beta);
     public static Erlang ERL(int k, double lambda) => new Erlang(k, lambda);
-    public static ErlangTime ERL(int k, TimeSpan lambda) => new ErlangTime(k, lambda);
+    public static ErlangTime ERL(int k, TimeSpan phaseMean) => new ErlangTime(k, phaseMean);
     public static BoundedContinuous POS(IDistribution<double> dist, int ntries = 100) => new BoundedContinuous(dist, lower: 0, ntries: ntries, excludeLower: true);
     public static BoundedContinuous NEG(IDistribution<double> dist, int ntries = 100) => new BoundedContinuous(dist, upper: 0, ntries: ntries, excludeUpper: true);
     public static BoundedDiscrete POS(IDistribution<int> dist, int ntries = 100) => new BoundedDiscrete(dist, lower: 0, ntries: ntries, excludeLower: true);
@@ -885,42 +885,60 @@ namespace SimSharp {
     }
 
     public static double Sample(IRandom random, int k, double lambda) {
+      return SampleStandard(random, k) / lambda;
+    }
+
+    /// <summary>
+    /// Samples the sum of k exponentially distributed values with a mean of 1.
+    /// </summary>
+    internal static double SampleStandard(IRandom random, int k) {
+      // The logarithm is only calculated once for many factors, but before the product underflows to 0.
+      var sum = 0.0;
       var prod = 1.0;
-      for (var i = 0; i < k; i++)
+      for (var i = 0; i < k; i++) {
         prod *= (1.0 - random.NextDouble());
-      return -Math.Log(prod) / lambda;
+        if (prod < 1e-280) {
+          sum -= Math.Log(prod);
+          prod = 1.0;
+        }
+      }
+      return sum - Math.Log(prod);
     }
   }
 
   /// <summary>
   /// The Erlang distribution describes the sum of k identically distributed exponential distributions
   /// </summary>
+  /// <remarks>
+  /// Unlike <see cref="Erlang"/>, which is given the rate lambda, this is given the mean of the
+  /// exponential distributions, i.e., 1 / lambda, as in <see cref="ExponentialTime"/>.
+  /// </remarks>
   public class ErlangTime : Distribution<TimeSpan> {
     private readonly int _k;
-    private readonly TimeSpan _lambda;
+    private readonly TimeSpan _phaseMean;
 
     public int K => _k;
-    public TimeSpan Lambda => _lambda;
+    /// <summary>
+    /// The mean of each of the k exponential distributions.
+    /// </summary>
+    public TimeSpan PhaseMean => _phaseMean;
 
-    public TimeSpan Mean => TimeSpan.FromSeconds(_k / _lambda.TotalSeconds);
-    public TimeSpan StdDev => TimeSpan.FromSeconds(Math.Sqrt(_k) / _lambda.TotalSeconds);
+    public TimeSpan Mean => TimeSpan.FromSeconds(_k * _phaseMean.TotalSeconds);
+    public TimeSpan StdDev => TimeSpan.FromSeconds(Math.Sqrt(_k) * _phaseMean.TotalSeconds);
     
-    public ErlangTime(int k, TimeSpan lambda) {
+    public ErlangTime(int k, TimeSpan phaseMean) {
       if (k <= 0) throw new ArgumentException("must be > 0", nameof(k));
-      if (lambda <= TimeSpan.Zero) throw new ArgumentException("must be > TimeSpan.Zero", nameof(lambda));
+      if (phaseMean <= TimeSpan.Zero) throw new ArgumentException("must be > TimeSpan.Zero", nameof(phaseMean));
       _k = k;
-      _lambda = lambda;
+      _phaseMean = phaseMean;
     }
 
     public override TimeSpan Sample(IRandom random) {
-      return Sample(random, _k, _lambda);
+      return Sample(random, _k, _phaseMean);
     }
 
-    public static TimeSpan Sample(IRandom random, int k, TimeSpan lambda) {
-      var prod = 1.0;
-      for (var i = 0; i < k; i++)
-        prod *= (1.0 - random.NextDouble());
-      return TimeSpan.FromSeconds(-Math.Log(prod) / lambda.TotalSeconds);
+    public static TimeSpan Sample(IRandom random, int k, TimeSpan phaseMean) {
+      return TimeSpan.FromSeconds(Erlang.SampleStandard(random, k) * phaseMean.TotalSeconds);
     }
   }
 

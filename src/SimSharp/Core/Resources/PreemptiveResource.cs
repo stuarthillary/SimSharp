@@ -126,15 +126,15 @@ namespace SimSharp {
         // MaxItems are the least important according to priorty, time, and preemption flag
         var preempt = Users.MaxItems(x => x).Last();
         if (preempt.CompareTo(request) > 0) {
-          var usageSince = preempt.UsageSince.Value; // all users have been granted the resource
-          InterruptTime?.Add(Environment.ToDouble(Environment.Now - usageSince));
+          var usageSince = preempt.UsageSinceT.Value; // all users have been granted the resource
+          InterruptTime?.Add(Environment.ToDouble(Environment.NowT - usageSince));
           preempt.IsPreempted = true;
           Users.Remove(preempt);
-          preempt.Owner?.Interrupt(new Preempted(request.Owner, usageSince));
+          preempt.Owner?.Interrupt(new Preempted(Environment, request.Owner, usageSince));
         }
       }
       if (Users.Count < Capacity) {
-        WaitingTime?.Add(Environment.ToDouble(Environment.Now - request.Time));
+        WaitingTime?.Add(Environment.ToDouble(Environment.NowT - request.TimeT));
         Users.Add(request);
         request.Succeed();
       }
@@ -144,7 +144,7 @@ namespace SimSharp {
       var req = (PreemptiveRequest)release.Request;
       if (!Users.Remove(req) && !req.IsPreempted)
         throw new InvalidOperationException("Released request does not have a user.");
-      LeadTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
+      LeadTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
       release.Succeed();
     }
 
@@ -172,7 +172,7 @@ namespace SimSharp {
         } else if (release.Request.IsAlive) {
           if (!RequestQueue.TryRemove((PreemptiveRequest)release.Request))
             throw new InvalidOperationException("Failed to cancel a request.");
-          BreakOffTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
+          BreakOffTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
           release.Request.IsReleased = true;
           release.Succeed();
           ReleaseQueue.Dequeue();

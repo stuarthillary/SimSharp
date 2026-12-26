@@ -10,7 +10,11 @@ using System;
 namespace SimSharp {
   public class StorePut : Event, IDisposable {
     private readonly Action<Event> disposeCallback;
-    public DateTime Time { get; private set; }
+    public DateTime Time => Environment.ToDateTime(TimeT);
+    /// <summary>
+    /// The exact time at which the event was created.
+    /// </summary>
+    public SimTime TimeT { get; private set; }
     public Process Owner { get; set; }
 
     public StorePut(Simulation environment, Action<Event> callback, object value)
@@ -21,7 +25,7 @@ namespace SimSharp {
       CallbackList.Add(callback);
       this.disposeCallback = disposeCallback;
       Value = value;
-      Time = environment.Now;
+      TimeT = environment.NowT;
       Owner = environment.ActiveProcess;
     }
 

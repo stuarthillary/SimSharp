@@ -13,11 +13,16 @@ namespace SimSharp {
     /// <summary>
     /// The time at which the preempted process was granted the resource.
     /// </summary>
-    public DateTime UsageSince { get; private set; }
+    public DateTime UsageSince => environment.ToDateTime(UsageSinceT);
+    /// <inheritdoc cref="UsageSince"/>
+    public SimTime UsageSinceT { get; private set; }
 
-    public Preempted(Process by, DateTime usageSince) {
+    private readonly Simulation environment;
+
+    public Preempted(Simulation environment, Process by, SimTime usageSince) {
+      this.environment = environment;
       By = by;
-      UsageSince = usageSince;
+      UsageSinceT = usageSince;
     }
   }
 }

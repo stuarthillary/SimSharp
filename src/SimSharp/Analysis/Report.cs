@@ -19,12 +19,12 @@ namespace SimSharp {
     private Simulation environment;
     private List<Key> keys;
     private UpdateType updateType;
-    private TimeSpan periodicUpdateInterval;
+    private SimDuration periodicUpdateInterval;
     private bool withHeaders;
     private string separator;
     private bool useDoubleTime;
 
-    private DateTime lastUpdate;
+    private SimTime lastUpdate;
     private double[] lastFigures;
     private bool firstUpdate;
     private bool headerWritten;
@@ -40,7 +40,7 @@ namespace SimSharp {
     private Report() {
       keys = new List<Key>();
       updateType = UpdateType.Auto;
-      periodicUpdateInterval = TimeSpan.Zero;
+      periodicUpdateInterval = SimDuration.Zero;
       environment = null;
       Output = Console.Out;
       separator = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ListSeparator;
@@ -59,7 +59,7 @@ namespace SimSharp {
     private void SimulationOnRunStarted(object sender, EventArgs e) {
       var cols = keys.Sum(x => x.TotalMeasures);
       lastFigures = new double[cols];
-      lastUpdate = environment.Now;
+      lastUpdate = environment.NowT;
       firstUpdate = true;
       headerWritten = false;
 
@@ -78,7 +78,7 @@ namespace SimSharp {
     }
 
     private void DoUpdate() {
-      if (updateType != UpdateType.Summary && !firstUpdate && environment.Now > lastUpdate) {
+      if (updateType != UpdateType.Summary && !firstUpdate && environment.NowT > lastUpdate) {
         // values are written only when simulation time has actually passed to prevent 0-time updates
         if (!headerWritten && withHeaders) {
           WriteHeader();
@@ -86,7 +86,7 @@ namespace SimSharp {
         }
         WriteLastFigures();
       }
-      lastUpdate = environment.Now;
+      lastUpdate = environment.NowT;
       var col = 0;
       foreach (var fig in keys) {
         if ((fig.Measure & Measures.Min) == Measures.Min)
@@ -142,8 +142,8 @@ namespace SimSharp {
 
     private void WriteLastFigures() {
       var col = 0;
-      if (useDoubleTime) Output.Write(environment.ToDouble(lastUpdate - environment.StartDate));
-      else Output.Write(lastUpdate.ToString());
+      if (useDoubleTime) Output.Write(environment.ToDouble(lastUpdate - SimTime.Zero));
+      else Output.Write(environment.ToDateTime(lastUpdate).ToString());
       foreach (var fig in keys) {
         if ((fig.Measure & Measures.Min) == Measures.Min) {
           Output.Write(separator);
@@ -274,7 +274,7 @@ namespace SimSharp {
       /// <returns>This builder instance.</returns>
       public Builder SetPeriodicUpdate(TimeSpan interval, bool withHeaders = true) {
         if (interval <= TimeSpan.Zero) throw new ArgumentException("Interval must be > 0", "interval");
-        instance.periodicUpdateInterval = interval;
+        SetPeriodicUpdateInterval(instance.environment.ToDuration(interval));
         instance.withHeaders = withHeaders;
         instance.updateType = UpdateType.Periodic;
         return this;
@@ -291,10 +291,16 @@ namespace SimSharp {
       /// <returns>This builder instance.</returns>
       public Builder SetPeriodicUpdateD(double interval, bool withHeaders = true) {
         if (interval <= 0) throw new ArgumentException("Interval must be > 0", "interval");
-        instance.periodicUpdateInterval = instance.environment.ToTimeSpan(interval);
+        SetPeriodicUpdateInterval(instance.environment.ToDuration(interval));
         instance.withHeaders = withHeaders;
         instance.updateType = UpdateType.Periodic;
         return this;
+      }
+
+      private void SetPeriodicUpdateInterval(SimDuration interval) {
+        // the simulation time would never advance
+        if (interval <= SimDuration.Zero) throw new ArgumentException("Interval must not be shorter than the resolution of the simulation clock", nameof(interval));
+        instance.periodicUpdateInterval = interval;
       }
 
       /// <summary>

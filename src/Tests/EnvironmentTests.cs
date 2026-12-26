@@ -324,9 +324,9 @@ namespace SimSharp.Tests {
     private class LockCheckingSimulation : ThreadSafeSimulation {
       public bool AlwaysLocked { get; private set; } = true;
 
-      protected override EventQueueNode DoSchedule(DateTime date, Event @event, int priority = 0) {
+      protected override EventQueueNode DoSchedule(SimTime time, Event @event, int priority = 0) {
         AlwaysLocked &= Monitor.IsEntered(_locker);
-        return base.DoSchedule(date, @event, priority);
+        return base.DoSchedule(time, @event, priority);
       }
     }
 
@@ -698,16 +698,16 @@ namespace SimSharp.Tests {
     [Fact]
     public void TestEventQueueResize() {
       var queue = new EventQueue(2);
-      var date = new DateTime(2000, 1, 1);
-      var second = queue.Enqueue(date, null);
-      var third = queue.Enqueue(date, null);
+      var time = new SimTime(10);
+      var second = queue.Enqueue(time, null);
+      var third = queue.Enqueue(time, null);
       queue.Resize(4);
       Assert.Equal(4, queue.MaxSize);
       Assert.Equal(2, queue.Count);
       Assert.True(queue.Contains(second));
       Assert.True(queue.Contains(third));
-      var fourth = queue.Enqueue(date, null);
-      var first = queue.Enqueue(date.AddDays(-1), null);
+      var fourth = queue.Enqueue(time, null);
+      var first = queue.Enqueue(new SimTime(9), null);
       Assert.Throws<ArgumentException>(() => queue.Resize(3));
       Assert.True(queue.IsValidQueue());
       Assert.Same(first, queue.Dequeue());

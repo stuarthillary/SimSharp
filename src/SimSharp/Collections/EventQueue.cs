@@ -65,7 +65,7 @@ namespace SimSharp {
     /// Enqueue a node - .Priority must be set beforehand!  O(log n)
     /// </summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public EventQueueNode Enqueue(DateTime primaryPriority, Event @event, int secondaryPriority = 0) {
+    public EventQueueNode Enqueue(SimTime primaryPriority, Event @event, int secondaryPriority = 0) {
       var node = new EventQueueNode {
         PrimaryPriority = primaryPriority,
         SecondaryPriority = secondaryPriority,
@@ -195,7 +195,7 @@ namespace SimSharp {
     /// </summary>
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public void UpdatePriority(EventQueueNode node, DateTime primaryPriority, int secondaryPriority) {
+    public void UpdatePriority(EventQueueNode node, SimTime primaryPriority, int secondaryPriority) {
       node.PrimaryPriority = primaryPriority;
       node.SecondaryPriority = secondaryPriority;
       OnNodeUpdated(node);

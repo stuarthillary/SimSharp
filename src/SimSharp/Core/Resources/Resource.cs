@@ -111,7 +111,7 @@ namespace SimSharp {
 
     protected virtual void DoRequest(Request request) {
       if (Users.Count < Capacity) {
-        WaitingTime?.Add(Environment.ToDouble(Environment.Now - request.Time));
+        WaitingTime?.Add(Environment.ToDouble(Environment.NowT - request.TimeT));
         Users.Add(request);
         request.Succeed();
       }
@@ -120,7 +120,7 @@ namespace SimSharp {
     protected virtual void DoRelease(Release release) {
       if (!Users.Remove(release.Request))
         throw new InvalidOperationException("Released request does not have a user.");
-      LeadTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
+      LeadTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
       release.Succeed();
     }
 
@@ -148,7 +148,7 @@ namespace SimSharp {
         } else if (release.Request.IsAlive) {
           if (!RequestQueue.Remove(release.Request))
             throw new InvalidOperationException("Failed to cancel a request.");
-          BreakOffTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
+          BreakOffTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
           release.Request.IsReleased = true;
           release.Succeed();
           ReleaseQueue.Dequeue();

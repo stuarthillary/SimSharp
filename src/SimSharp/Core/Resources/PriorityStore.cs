@@ -64,7 +64,7 @@ namespace SimSharp {
       Items = new SimplePriorityQueue<StoreItem, double>();
       var itemsList = items.ToList();
       foreach (var zip in itemsList.Zip(priorities, (a, b) => new { Item = a, Prio = b }))
-        Items.Enqueue(new StoreItem() { AdmissionDate = environment.Now, Item = zip.Item }, zip.Prio);
+        Items.Enqueue(new StoreItem() { AdmissionTime = environment.NowT, Item = zip.Item }, zip.Prio);
       if (Items.Count != itemsList.Count) throw new ArgumentException("Fewer priorities than items are given.", "priorities");
 
       WhenNewQueue = new List<Event>();
@@ -139,8 +139,8 @@ namespace SimSharp {
     protected virtual void DoPut(StorePut put) {
       if (Items.Count < Capacity) {
         var pi = (PriorityItem)put.Value;
-        PutWaitingTime?.Add(Environment.ToDouble(Environment.Now - put.Time));
-        Items.Enqueue(new StoreItem() { AdmissionDate = Environment.Now, Item = pi.Item}, pi.Priority);
+        PutWaitingTime?.Add(Environment.ToDouble(Environment.NowT - put.TimeT));
+        Items.Enqueue(new StoreItem() { AdmissionTime = Environment.NowT, Item = pi.Item}, pi.Priority);
         put.Succeed();
       }
     }
@@ -148,8 +148,8 @@ namespace SimSharp {
     protected virtual void DoGet(StoreGet get) {
       if (Items.Count > 0) {
         var item = Items.Dequeue();
-        GetWaitingTime?.Add(Environment.ToDouble(Environment.Now - get.Time));
-        LeadTime?.Add(Environment.ToDouble(Environment.Now - item.AdmissionDate));
+        GetWaitingTime?.Add(Environment.ToDouble(Environment.NowT - get.TimeT));
+        LeadTime?.Add(Environment.ToDouble(Environment.NowT - item.AdmissionTime));
         get.Succeed(item.Item);
       }
     }

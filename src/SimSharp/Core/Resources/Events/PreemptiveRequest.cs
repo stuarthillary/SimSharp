@@ -15,7 +15,9 @@ namespace SimSharp {
     /// <summary>
     /// The time at which the resource was granted, or null if the request is still waiting.
     /// </summary>
-    public DateTime? UsageSince { get; private set; }
+    public DateTime? UsageSince => UsageSinceT.HasValue ? Environment.ToDateTime(UsageSinceT.Value) : (DateTime?)null;
+    /// <inheritdoc cref="UsageSince"/>
+    public SimTime? UsageSinceT { get; private set; }
 
     public PreemptiveRequest(Simulation environment, Action<Event> callback, Action<Event> disposeCallback, double priority = 1, bool preempt = false)
       : base(environment, callback, disposeCallback) {
@@ -25,14 +27,14 @@ namespace SimSharp {
 
     public override void Succeed(object value = null, int priority = 0) {
       base.Succeed(value, priority);
-      UsageSince = Environment.Now;
+      UsageSinceT = Environment.NowT;
     }
 
     public int CompareTo(PreemptiveRequest other) {
       if (Priority > other.Priority) return 1;
       else if (Priority < other.Priority) return -1;
-      if (Time > other.Time) return 1;
-      else if (Time < other.Time) return -1;
+      if (TimeT > other.TimeT) return 1;
+      else if (TimeT < other.TimeT) return -1;
       if (!Preempt && other.Preempt) return 1;
       else if (Preempt && !other.Preempt) return -1;
       return 0;

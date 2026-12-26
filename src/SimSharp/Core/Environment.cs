@@ -36,14 +36,32 @@ namespace SimSharp {
     /// that have passed.
     /// </summary>
     public double NowD {
-      get { return (Now - StartDate).TotalSeconds / DefaultTimeStepSeconds; }
+      get { return ToDouble(NowT - SimTime.Zero); }
     }
 
-    private DateTime now;
+    /// <summary>
+    /// The length of a tick of the simulation clock. All times and delays are rounded to
+    /// the closest multiple of it, midpoints are rounded away from zero.
+    /// </summary>
+    public TimeUnit TickSize { get; }
+    // only set when a tick size was given, see ToDouble and ToDuration
+    private readonly TimeUnit stepUnit;
+
+    private SimTime now;
+    /// <summary>
+    /// The current simulation time in ticks since the start of the simulation. This is
+    /// the exact time, <see cref="Now"/> and <see cref="NowD"/> are derived from it.
+    /// </summary>
+    public virtual SimTime NowT { get => now; protected set => now = value; }
+
     /// <summary>
     /// The current simulation time as a calendar date.
     /// </summary>
-    public virtual DateTime Now { get => now; protected set => now = value; }
+    /// <remarks>
+    /// This is rounded to 100ns if <see cref="TickSize"/> is shorter than that.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when the time is beyond <see cref="DateTime.MaxValue"/>.</exception>
+    public DateTime Now => ToDateTime(NowT);
 
     /// <summary>
     /// The calendar date when the simulation started. This defaults to 1970-1-1 if
@@ -83,20 +101,76 @@ namespace SimSharp {
     public Simulation(DateTime initialDateTime, TimeSpan? defaultStep = null) : this(new PcgRandom(), initialDateTime, defaultStep) { }
     public Simulation(DateTime initialDateTime, int randomSeed, TimeSpan? defaultStep = null) : this(new PcgRandom(randomSeed), initialDateTime, defaultStep) { }
     public Simulation(IRandom random, DateTime initialDateTime, TimeSpan? defaultStep = null) {
+      TickSize = TimeUnit.DateTimeTick;
       DefaultTimeStepSeconds = (defaultStep ?? TimeSpan.FromSeconds(1)).Duration().TotalSeconds;
       StartDate = initialDateTime;
-      Now = initialDateTime;
       Random = random;
       ScheduleQ = new EventQueue(InitialMaxEvents);
       Logger = Console.Out;
     }
+    /// <summary>
+    /// Creates a simulation with a clock of a certain resolution.
+    /// </summary>
+    /// <remarks>
+    /// The range of the clock is 2^63 ticks, e.g., 292 years for nanoseconds and 106 days for picoseconds.
+    /// </remarks>
+    /// <param name="tickSize">The length of a tick of the simulation clock.</param>
+    /// <param name="defaultStep">The length of a step of 1 in the D-API, defaults to <paramref name="tickSize"/>.</param>
+    /// <param name="random">The random number generator, defaults to a randomly seeded <see cref="PcgRandom"/>.</param>
+    /// <param name="initialDateTime">The calendar date at which the simulation starts, defaults to 1970-1-1.</param>
+    public Simulation(TimeUnit tickSize, TimeUnit? defaultStep = null, IRandom random = null, DateTime? initialDateTime = null)
+      : this(random ?? new PcgRandom(), initialDateTime ?? new DateTime(1970, 1, 1)) {
+      if (!tickSize.IsValid) throw new ArgumentException("The tick size must be > 0.", nameof(tickSize));
+      if (defaultStep.HasValue && !defaultStep.Value.IsValid) throw new ArgumentException("The default step must be > 0.", nameof(defaultStep));
+      TickSize = tickSize;
+      stepUnit = defaultStep ?? tickSize;
+      DefaultTimeStepSeconds = stepUnit.TotalSeconds;
+    }
+
+    #region Time conversion
+    // If no tick size was given, steps are converted by TimeSpan. Thus, the results are identical to
+    // those of a clock that is based on DateTime. That includes rounding to 1ms on .NET Framework.
+
+    public double ToDouble(SimDuration duration) {
+      return stepUnit.IsValid ? TickSize.ConvertTo(stepUnit, duration.Ticks) : ToDouble(new TimeSpan(duration.Ticks));
+    }
+
+    /// <summary>
+    /// Converts a duration in steps of the D-API to the closest number of ticks.
+    /// </summary>
+    /// <exception cref="OverflowException">Thrown when the duration exceeds the range of the clock.</exception>
+    public SimDuration ToDuration(double steps) {
+      if (!stepUnit.IsValid) return new SimDuration(ToTimeSpan(steps).Ticks);
+      return new SimDuration(checked((long)Math.Round(stepUnit.ConvertTo(TickSize, steps), MidpointRounding.AwayFromZero)));
+    }
+
+    /// <summary>
+    /// Converts to the closest number of ticks.
+    /// </summary>
+    /// <exception cref="OverflowException">Thrown when the duration exceeds the range of the clock.</exception>
+    public SimDuration ToDuration(TimeSpan span) {
+      return new SimDuration(TickSize.IsDateTimeTick ? span.Ticks : TickSize.FromTimeSpanRounded(span));
+    }
+
+    public TimeSpan ToTimeSpan(SimDuration duration) {
+      return TickSize.IsDateTimeTick ? new TimeSpan(duration.Ticks) : TickSize.ToTimeSpan(duration.Ticks);
+    }
+
+    public SimTime ToSimTime(DateTime date) {
+      return SimTime.Zero + ToDuration(date - StartDate);
+    }
+
+    public DateTime ToDateTime(SimTime time) {
+      return StartDate + ToTimeSpan(time - SimTime.Zero);
+    }
+    #endregion
 
     public double ToDouble(TimeSpan span) {
       return span.TotalSeconds / DefaultTimeStepSeconds;
     }
 
     public TimeSpan ToTimeSpan(double span) {
-      return TimeSpan.FromSeconds(DefaultTimeStepSeconds * span);
+      return stepUnit.IsValid ? ToTimeSpan(ToDuration(span)) : TimeSpan.FromSeconds(DefaultTimeStepSeconds * span);
     }
 
     /// <summary>
@@ -117,7 +191,7 @@ namespace SimSharp {
     /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
     /// <returns>The scheduled timeout event that was created.</returns>
     public Timeout TimeoutD(double delay, int priority = 0) {
-      return Timeout(TimeSpan.FromSeconds(DefaultTimeStepSeconds * delay), priority);
+      return Timeout(ToDuration(delay), priority);
     }
 
     /// <summary>
@@ -130,16 +204,26 @@ namespace SimSharp {
       return new Timeout(this, delay, priority: priority);
     }
 
+    /// <summary>
+    /// Creates and returns a new timeout.
+    /// </summary>
+    /// <param name="delay">The time after which the timeout is fired.</param>
+    /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
+    /// <returns>The scheduled timeout event that was created.</returns>
+    public Timeout Timeout(SimDuration delay, int priority = 0) {
+      return new Timeout(this, delay, priority: priority);
+    }
+
     public virtual void Reset(int randomSeed) {
       ProcessedEvents = 0;
-      Now = StartDate;
+      NowT = SimTime.Zero;
       Random = new PcgRandom(randomSeed);
       ScheduleQ = new EventQueue(InitialMaxEvents);
       normal.Reset();
     }
 
     public virtual void ScheduleD(double delay, Event @event) {
-      Schedule(TimeSpan.FromSeconds(DefaultTimeStepSeconds * delay), @event);
+      Schedule(ToDuration(delay), @event);
     }
 
     /// <summary>
@@ -148,7 +232,7 @@ namespace SimSharp {
     /// <param name="event">The event that should be scheduled.</param>
     /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
     public virtual void Schedule(Event @event, int priority = 0) {
-      DoSchedule(Now, @event, priority);
+      DoSchedule(NowT, @event, priority);
     }
 
     /// <summary>
@@ -160,32 +244,56 @@ namespace SimSharp {
     /// <param name="delay">The (positive) delay after which the event should be fired.</param>
     /// <param name="event">The event that should be scheduled.</param>
     /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
-    public virtual void Schedule(TimeSpan delay, Event @event, int priority = 0) {
+    public void Schedule(TimeSpan delay, Event @event, int priority = 0) {
       if (delay < TimeSpan.Zero)
         throw new ArgumentException("Negative delays are not allowed in Schedule(TimeSpan, Event).");
-      var eventTime = Now + delay;
+      Schedule(ToDuration(delay), @event, priority);
+    }
+
+    /// <summary>
+    /// Schedules an event to occur after a certain (positive) delay.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="delay"/> is negative.
+    /// </exception>
+    /// <exception cref="OverflowException">Thrown when the event would be beyond the range of the clock.</exception>
+    /// <param name="delay">The (positive) delay after which the event should be fired.</param>
+    /// <param name="event">The event that should be scheduled.</param>
+    /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
+    public virtual void Schedule(SimDuration delay, Event @event, int priority = 0) {
+      if (delay < SimDuration.Zero)
+        throw new ArgumentException("Negative delays are not allowed in Schedule(SimDuration, Event).");
+      var eventTime = NowT + delay;
       DoSchedule(eventTime, @event, priority);
     }
 
-    protected virtual EventQueueNode DoSchedule(DateTime date, Event @event, int priority = 0) {
+    protected virtual EventQueueNode DoSchedule(SimTime time, Event @event, int priority = 0) {
       if (ScheduleQ.MaxSize == ScheduleQ.Count) {
         // the capacity has to be adjusted, there are more events in the queue than anticipated
         ScheduleQ.Resize(ScheduleQ.MaxSize * 2);
       }
-      return ScheduleQ.Enqueue(date, @event, priority);
+      return ScheduleQ.Enqueue(time, @event, priority);
     }
 
     public virtual object RunD(double? until = null) {
       if (!until.HasValue) return Run();
-      return Run(Now + TimeSpan.FromSeconds(DefaultTimeStepSeconds * until.Value));
+      return Run(ToDuration(until.Value));
     }
 
-    public virtual object Run(TimeSpan span) {
-      return Run(Now + span);
+    public object Run(TimeSpan span) {
+      return Run(ToDuration(span));
     }
 
-    public virtual object Run(DateTime until) {
-      if (until <= Now) throw new InvalidOperationException("Simulation end date must lie in the future.");
+    public object Run(DateTime until) {
+      return Run(ToSimTime(until));
+    }
+
+    public virtual object Run(SimDuration span) {
+      return Run(NowT + span);
+    }
+
+    public virtual object Run(SimTime until) {
+      if (until <= NowT) throw new InvalidOperationException("Simulation end date must lie in the future.");
       var stopEvent = new Event(this);
       var node = ScheduleStopEvent(until, stopEvent);
       try {
@@ -197,13 +305,13 @@ namespace SimSharp {
     }
 
     /// <summary>
-    /// Schedules the event that stops the simulation at a certain date.
+    /// Schedules the event that stops the simulation at a certain time.
     /// </summary>
-    /// <param name="date">The date at which the simulation should stop.</param>
+    /// <param name="time">The time at which the simulation should stop.</param>
     /// <param name="stopEvent">The event that stops the simulation.</param>
     /// <returns>The node in the event queue.</returns>
-    protected virtual EventQueueNode ScheduleStopEvent(DateTime date, Event stopEvent) {
-      var node = DoSchedule(date, stopEvent);
+    protected virtual EventQueueNode ScheduleStopEvent(SimTime time, Event stopEvent) {
+      var node = DoSchedule(time, stopEvent);
       // stop event is always the first to execute at the given time
       node.InsertionIndex = -1;
       ScheduleQ.OnNodeUpdated(node);
@@ -295,7 +403,7 @@ namespace SimSharp {
     public virtual void Step() {
       Event evt;
       var next = ScheduleQ.Dequeue();
-      Now = next.PrimaryPriority;
+      NowT = next.PrimaryPriority;
       evt = next.Event;
       evt.Process();
       ProcessedEvents++;
@@ -308,8 +416,8 @@ namespace SimSharp {
     /// This method is not thread-safe
     /// </remarks>
     public virtual double PeekD() {
-      if (ScheduleQ.Count == 0) return double.MaxValue;
-      return (Peek() - StartDate).TotalSeconds / DefaultTimeStepSeconds;
+      var next = PeekT();
+      return next < SimTime.MaxValue ? ToDouble(next - SimTime.Zero) : double.MaxValue;
     }
 
     /// <summary>
@@ -318,8 +426,19 @@ namespace SimSharp {
     /// <remarks>
     /// This method is not thread-safe
     /// </remarks>
-    public virtual DateTime Peek() {
-      return ScheduleQ.Count > 0 ? ScheduleQ.First.PrimaryPriority : DateTime.MaxValue;
+    public DateTime Peek() {
+      var next = PeekT();
+      return next < SimTime.MaxValue ? ToDateTime(next) : DateTime.MaxValue;
+    }
+
+    /// <summary>
+    /// Peeks at the time of the next event, or <see cref="SimTime.MaxValue"/> if there is none.
+    /// </summary>
+    /// <remarks>
+    /// This method is not thread-safe
+    /// </remarks>
+    public virtual SimTime PeekT() {
+      return ScheduleQ.Count > 0 ? ScheduleQ.First.PrimaryPriority : SimTime.MaxValue;
     }
 
     /// <summary>
@@ -944,7 +1063,7 @@ namespace SimSharp {
     /// <param name="duration">The duration distribution in units of defaultstep (defaults to 1 unit = 1 second)</param>
     /// <returns>The timeout event</returns>
     public Timeout TimeoutD(IRandom random, IDistribution<double> duration) {
-      return new Timeout(this, ToTimeSpan(duration.Sample(random)));
+      return new Timeout(this, ToDuration(duration.Sample(random)));
     }
     /// <summary>
     /// This method samples a timeout from the given distribution and expects the duration in units of defaultstep.
@@ -979,7 +1098,7 @@ namespace SimSharp {
     #region Obsolete code
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutUniformD(IRandom random, double a, double b) {
-      return new Timeout(this, ToTimeSpan(RandUniform(random, a, b)));
+      return new Timeout(this, ToDuration(RandUniform(random, a, b)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutUniformD(double a, double b) {
@@ -997,7 +1116,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(IRandom random, double low, double high) {
-      return new Timeout(this, ToTimeSpan(RandTriangular(random, low, high)));
+      return new Timeout(this, ToDuration(RandTriangular(random, low, high)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(double low, double high) {
@@ -1015,7 +1134,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(IRandom random, double low, double high, double mode) {
-      return new Timeout(this, ToTimeSpan(RandTriangular(random, low, high, mode)));
+      return new Timeout(this, ToDuration(RandTriangular(random, low, high, mode)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(double low, double high, double mode) {
@@ -1033,7 +1152,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutExponentialD(IRandom random, double mean) {
-      return new Timeout(this, ToTimeSpan(RandExponential(random, mean)));
+      return new Timeout(this, ToDuration(RandExponential(random, mean)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutExponentialD(double mean) {
@@ -1051,7 +1170,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with the bounded distribution class")]
     public Timeout TimeoutNormalPositiveD(IRandom random, double mu, double sigma) {
-      return new Timeout(this, ToTimeSpan(RandNormalPositive(random, mu, sigma)));
+      return new Timeout(this, ToDuration(RandNormalPositive(random, mu, sigma)));
     }
     [Obsolete("Consider to use TimeoutRandom with the bounded distribution class")]
     public Timeout TimeoutNormalPositiveD(double mu, double sigma) {
@@ -1069,7 +1188,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormalD(IRandom random, double mu, double sigma) {
-      return new Timeout(this, ToTimeSpan(RandLogNormal(random, mu, sigma)));
+      return new Timeout(this, ToDuration(RandLogNormal(random, mu, sigma)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormalD(double mu, double sigma) {
@@ -1078,7 +1197,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormal2D(IRandom random, double mean, double stdev) {
-      return new Timeout(this, ToTimeSpan(RandLogNormal2(random, mean, stdev)));
+      return new Timeout(this, ToDuration(RandLogNormal2(random, mean, stdev)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormal2D(double mean, double stdev) {
@@ -1130,6 +1249,10 @@ namespace SimSharp {
     public ThreadSafeSimulation(IRandom random, DateTime initialDateTime, TimeSpan? defaultStep = null) : base(random, initialDateTime, defaultStep) {
       _locker = new object();
     }
+    /// <inheritdoc cref="Simulation(TimeUnit, TimeUnit?, IRandom, DateTime?)"/>
+    public ThreadSafeSimulation(TimeUnit tickSize, TimeUnit? defaultStep = null, IRandom random = null, DateTime? initialDateTime = null) : base(tickSize, defaultStep, random, initialDateTime) {
+      _locker = new object();
+    }
 
 
     /// <summary>
@@ -1142,7 +1265,7 @@ namespace SimSharp {
     /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
     public override void Schedule(Event @event, int priority = 0) {
       lock (_locker) {
-        DoSchedule(Now, @event, priority);
+        DoSchedule(NowT, @event, priority);
       }
     }
 
@@ -1158,18 +1281,18 @@ namespace SimSharp {
     /// <param name="delay">The (positive) delay after which the event should be fired.</param>
     /// <param name="event">The event that should be scheduled.</param>
     /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
-    public override void Schedule(TimeSpan delay, Event @event, int priority = 0) {
-      if (delay < TimeSpan.Zero)
-        throw new ArgumentException("Negative delays are not allowed in Schedule(TimeSpan, Event).");
+    public override void Schedule(SimDuration delay, Event @event, int priority = 0) {
+      if (delay < SimDuration.Zero)
+        throw new ArgumentException("Negative delays are not allowed in Schedule(SimDuration, Event).");
       lock (_locker) {
-        var eventTime = Now + delay;
+        var eventTime = NowT + delay;
         DoSchedule(eventTime, @event, priority);
       }
     }
 
-    protected override EventQueueNode ScheduleStopEvent(DateTime date, Event stopEvent) {
+    protected override EventQueueNode ScheduleStopEvent(SimTime time, Event stopEvent) {
       lock (_locker) {
-        return base.ScheduleStopEvent(date, stopEvent);
+        return base.ScheduleStopEvent(time, stopEvent);
       }
     }
 
@@ -1221,6 +1344,14 @@ namespace SimSharp {
       if (stopEvent == null) return null;
       if (!_stop.IsCancellationRequested && !stopEvent.IsTriggered) throw new InvalidOperationException("No scheduled events left but \"until\" event was not triggered.");
       return stopEvent.Value;
+    }
+
+    public Task<object> RunAsync(SimDuration duration) {
+      return StartRun(() => Run(duration));
+    }
+
+    public Task<object> RunAsync(SimTime until) {
+      return StartRun(() => Run(until));
     }
 
     public Task<object> RunAsync(TimeSpan duration) {
@@ -1276,7 +1407,7 @@ namespace SimSharp {
       Event evt;
       lock (_locker) {
         var next = ScheduleQ.Dequeue();
-        Now = next.PrimaryPriority;
+        NowT = next.PrimaryPriority;
         evt = next.Event;
       }
       evt.Process();
@@ -1289,22 +1420,15 @@ namespace SimSharp {
     /// <remarks>
     /// This method is thread-safe against manipulations of the event queue
     /// </remarks>
-    public override double PeekD() {
-      lock (_locker) {
-        if (ScheduleQ.Count == 0) return double.MaxValue;
-        return (Peek() - StartDate).TotalSeconds / DefaultTimeStepSeconds;
-      }
-    }
-
     /// <summary>
     /// Peeks at the time of the next event
     /// </summary>
     /// <remarks>
     /// This method is thread-safe against manipulations of the event queue
     /// </remarks>
-    public override DateTime Peek() {
+    public override SimTime PeekT() {
       lock (_locker) {
-        return ScheduleQ.Count > 0 ? ScheduleQ.First.PrimaryPriority : DateTime.MaxValue;
+        return base.PeekT();
       }
     }
   }
@@ -1338,22 +1462,24 @@ namespace SimSharp {
     /// <summary>
     /// The current model time. Note that, while in realtime, this may continuously change.
     /// </summary>
-    public override DateTime Now {
+    public override SimTime NowT {
       get {
         lock (_timeLocker) {
           // RealtimeScale may have been changed already, but it only applies to the next delay
-          return base.Now + ToModelTime(_rtDelayTime.Elapsed, _rtDelayScale);
+          return base.NowT + ToModelTime(_rtDelayTime.Elapsed, _rtDelayScale);
         }
       }
-      protected set => base.Now = value;
+      protected set => base.NowT = value;
     }
 
     protected CancellationTokenSource _rtDelayCtrl = null;
     protected Stopwatch _rtDelayTime = new Stopwatch();
     private double _rtDelayScale = DefaultRealtimeScale; // the scale of the current delay
 
-    private static TimeSpan ToModelTime(TimeSpan wallClockTime, double scale) {
-      return TimeSpan.FromTicks((long)(wallClockTime.Ticks * scale));
+    // Only counts ticks that have completely passed. With a coarse tick size, the remainder is
+    // lost whenever a delay is interrupted, e.g., when an earlier event is scheduled.
+    private SimDuration ToModelTime(TimeSpan wallClockTime, double scale) {
+      return new SimDuration(TickSize.FromTimeSpanTruncated(TimeSpan.FromTicks((long)(wallClockTime.Ticks * scale))));
     }
 
 
@@ -1363,10 +1489,12 @@ namespace SimSharp {
     public PseudoRealtimeSimulation(int randomSeed, TimeSpan? defaultStep = null) : this(new DateTime(1970, 1, 1), randomSeed, defaultStep) { }
     public PseudoRealtimeSimulation(DateTime initialDateTime, int randomSeed, TimeSpan? defaultStep = null) : this(new PcgRandom(randomSeed), initialDateTime, defaultStep) { }
     public PseudoRealtimeSimulation(IRandom random, DateTime initialDateTime, TimeSpan? defaultStep = null) : base(random, initialDateTime, defaultStep) { }
+    /// <inheritdoc cref="Simulation(TimeUnit, TimeUnit?, IRandom, DateTime?)"/>
+    public PseudoRealtimeSimulation(TimeUnit tickSize, TimeUnit? defaultStep = null, IRandom random = null, DateTime? initialDateTime = null) : base(tickSize, defaultStep, random, initialDateTime) { }
     
-    protected override EventQueueNode DoSchedule(DateTime date, Event @event, int priority = 0) {
-      if (ScheduleQ.Count > 0 && date < ScheduleQ.First.PrimaryPriority) _rtDelayCtrl?.Cancel();
-      return base.DoSchedule(date, @event, priority);
+    protected override EventQueueNode DoSchedule(SimTime time, Event @event, int priority = 0) {
+      if (ScheduleQ.Count > 0 && time < ScheduleQ.First.PrimaryPriority) _rtDelayCtrl?.Cancel();
+      return base.DoSchedule(time, @event, priority);
     }
 
     /// <summary>
@@ -1393,7 +1521,7 @@ namespace SimSharp {
         if (IsRunningInRealtime) {
           rtScale = RealtimeScale;
           var next = ScheduleQ.First.PrimaryPriority;
-          delay = next - base.Now;
+          delay = ToTimeSpan(next - base.NowT);
           if (rtScale.Value != 1.0) delay = TimeSpan.FromMilliseconds(delay.TotalMilliseconds / rtScale.Value);
           // there is nothing to stop if Step is called outside of Run
           _rtDelayCtrl = CancellationTokenSource.CreateLinkedTokenSource(_stop?.Token ?? CancellationToken.None);
@@ -1412,7 +1540,7 @@ namespace SimSharp {
         lock (_locker) {
           if (_rtDelayCtrl.IsCancellationRequested && observed < delay) {
             lock (_timeLocker) {
-              Now = base.Now + ToModelTime(observed, rtScale.Value);
+              NowT = base.NowT + ToModelTime(observed, rtScale.Value);
               _rtDelayTime.Reset();
             }
             return; // next event is not processed, step is not actually completed
@@ -1425,7 +1553,7 @@ namespace SimSharp {
         var next = ScheduleQ.Dequeue();
         lock (_timeLocker) {
           _rtDelayTime.Reset();
-          Now = next.PrimaryPriority;
+          NowT = next.PrimaryPriority;
         }
         evt = next.Event;
       }

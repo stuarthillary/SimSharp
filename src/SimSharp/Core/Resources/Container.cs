@@ -113,7 +113,7 @@ namespace SimSharp {
 
     protected virtual void DoPut(ContainerPut put) {
       if (Capacity - Level >= put.Amount) {
-        PutWaitingTime?.Add(Environment.ToDouble(Environment.Now - put.Time));
+        PutWaitingTime?.Add(Environment.ToDouble(Environment.NowT - put.TimeT));
         Level += put.Amount;
         put.Succeed();
       }
@@ -121,7 +121,7 @@ namespace SimSharp {
 
     protected virtual void DoGet(ContainerGet get) {
       if (Level >= get.Amount) {
-        GetWaitingTime?.Add(Environment.ToDouble(Environment.Now - get.Time));
+        GetWaitingTime?.Add(Environment.ToDouble(Environment.NowT - get.TimeT));
         Level -= get.Amount;
         get.Succeed();
       }

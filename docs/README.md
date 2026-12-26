@@ -317,11 +317,13 @@ var report = Report.CreateBuilder(env)
 
 ## Upgrading from 3.4
 
-Models that only use the simulation do not need to be changed, and they produce the same results as before. This applies as long as the simulation is created without a tick size. Adding one may change the results, because delays given as `double` are rounded differently.
+Apart from the changes below, models that only use the simulation do not need to be adapted, and they produce the same results as before. This applies as long as the simulation is created without a tick size. Adding one may change the results, because delays given as `double` are rounded differently.
 
 There are two exceptions. The first is `ErlangTime`, i.e., `ERL(int, TimeSpan)`, which now takes the mean of each phase. Previously, it used the seconds of the `TimeSpan` as a rate, so that `ERL(3, TimeSpan.FromMinutes(5))` had a mean of 0.01 seconds instead of 15 minutes. **Models that use it will produce different results.** To keep the previous behavior, replace a `TimeSpan` of `x` seconds by one of `1 / x` seconds. The property `Lambda` was renamed to `PhaseMean`. `Erlang`, i.e., `ERL(int, double)`, still takes a rate.
 
 The second is `Reset(int)`. It now keeps the random number generator that was given to the simulation and calls its `Reinitialise` method. Previously, it was replaced by a `PcgRandom`. This only makes a difference if you use a different generator, or the obsolete class `Environment`. Note that the seed also affects other code that shares the same generator, e.g., another simulation.
+
+The properties `Simulation.ProcessedEvents` and `SampleMonitor.Count` are of type `long` now, because an `int` overflows in long simulations. Code that assigns them to an `int` needs to be changed.
 
 Code that extends Sim# may need to be adapted:
 

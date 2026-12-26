@@ -740,5 +740,25 @@ namespace SimSharp.Tests {
         Assert.Equal(Draw(new PcgRandom(1)), Draw(env));
       }
     }
+
+    // simulations that have already processed a lot of events
+    private class LongSimulation : Simulation {
+      public LongSimulation() { ProcessedEvents = int.MaxValue; }
+    }
+    private class LongThreadSafeSimulation : ThreadSafeSimulation {
+      public LongThreadSafeSimulation() { ProcessedEvents = int.MaxValue; }
+    }
+    private class LongPseudoRealtimeSimulation : PseudoRealtimeSimulation {
+      public LongPseudoRealtimeSimulation() { ProcessedEvents = int.MaxValue; }
+    }
+
+    [Fact]
+    public void TestProcessedEventsDoesNotOverflow() {
+      foreach (var env in new Simulation[] { new LongSimulation(), new LongThreadSafeSimulation(), new LongPseudoRealtimeSimulation() }) {
+        env.Timeout(TimeSpan.Zero);
+        env.Run();
+        Assert.Equal(int.MaxValue + 1L, env.ProcessedEvents);
+      }
+    }
   }
 }

@@ -21,7 +21,7 @@ Sim# is available as a [nuget package](https://www.nuget.org/packages/SimSharp/)
 dotnet add package SimSharp
 ```
 
-It is available for .NET 10, .NET Standard 2.0, and .NET Framework 4.6.2 or later.
+It is available for .NET 10 and .NET Standard 2.0. The latter can also be used with .NET Framework, for which version 4.7.2 or later is recommended.
 
 ## Modeling
 

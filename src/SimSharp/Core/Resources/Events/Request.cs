@@ -13,6 +13,21 @@ namespace SimSharp {
     public DateTime Time { get; private set; }
     public Process Owner { get; set; }
 
+    /// <summary>
+    /// The resource that the request was made to, or null if it is not known,
+    /// e.g., because a derived resource creates its own requests.
+    /// </summary>
+    internal object Resource { get; set; }
+    /// <summary>
+    /// Whether the request has been released, or canceled while it was waiting.
+    /// </summary>
+    internal bool IsReleased { get; set; }
+
+    internal void EnsureRequestedFrom(object resource) {
+      if (Resource != null && Resource != resource)
+        throw new InvalidOperationException("The request was made to a different resource and cannot be released here.");
+    }
+
     public Request(Simulation environment, Action<Event> callback, Action<Event> disposeCallback)
       : base(environment) {
       CallbackList.Add(callback);

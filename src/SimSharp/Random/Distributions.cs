@@ -42,6 +42,24 @@ namespace SimSharp {
     public static BoundedDiscrete NEG(IDistribution<int> dist, int ntries = 100) => new BoundedDiscrete(dist, upper: 0, ntries: ntries, excludeUpper: true);
     public static BoundedTime POS(IDistribution<TimeSpan> dist, int ntries = 100) => new BoundedTime(dist, lower: TimeSpan.Zero, ntries: ntries, excludeLower: true);
     public static BoundedTime NEG(IDistribution<TimeSpan> dist, int ntries = 100) => new BoundedTime(dist, upper: TimeSpan.Zero, ntries: ntries, excludeUpper: true);
+
+    /// <summary>
+    /// Rounds the samples of a distribution to whole ticks, its parameters must be given in ticks. Use this for
+    /// distributions with parameters that are not durations, e.g., TICKS(ERL(k, lambda)) with lambda as rate per tick.
+    /// </summary>
+    public static TickDistribution TICKS(IDistribution<double> dist) => new TickDistribution(dist);
+    public static UniformTicks UNIF(SimDuration lower, SimDuration upper) => new UniformTicks(lower, upper);
+    public static TickDistribution TRI(SimDuration lower, SimDuration upper, SimDuration mode) => TICKS(TRI((double)lower.Ticks, upper.Ticks, mode.Ticks));
+    public static TickDistribution TRI(SimDuration lower, SimDuration upper) => TICKS(TRI((double)lower.Ticks, upper.Ticks));
+    public static TickDistribution EXP(SimDuration mean) => TICKS(EXP((double)mean.Ticks));
+    public static TickDistribution N(SimDuration mu, SimDuration sigma) => TICKS(N((double)mu.Ticks, sigma.Ticks));
+    public static TickDistribution LNORM2(SimDuration mean, SimDuration stddev) => TICKS(LNORM2((double)mean.Ticks, stddev.Ticks));
+    public static TickDistribution CAUCHY(SimDuration x0, SimDuration gamma) => TICKS(CAUCHY((double)x0.Ticks, gamma.Ticks));
+    /// <summary>
+    /// Only accepts samples of at least one tick, i.e., also those that were rounded to 0 are rejected.
+    /// </summary>
+    public static BoundedTicks POS(IDistribution<SimDuration> dist, int ntries = 100) => new BoundedTicks(dist, lower: SimDuration.Zero, ntries: ntries, excludeLower: true);
+    public static BoundedTicks NEG(IDistribution<SimDuration> dist, int ntries = 100) => new BoundedTicks(dist, upper: SimDuration.Zero, ntries: ntries, excludeUpper: true);
   }
 
   public abstract class Distribution<T> : IDistribution<T> {

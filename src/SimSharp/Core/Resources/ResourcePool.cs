@@ -118,7 +118,7 @@ namespace SimSharp {
     protected virtual void DoRequest(ResourcePoolRequest request) {
       foreach (var o in Resources) {
         if (!request.Filter(o)) continue;
-        WaitingTime?.Add(Environment.ToDouble(Environment.Now - request.Time));
+        WaitingTime?.Add(Environment.ToDouble(Environment.NowT - request.TimeT));
         Resources.Remove(o);
         request.Succeed(o);
         return;
@@ -127,7 +127,7 @@ namespace SimSharp {
 
     protected virtual void DoRelease(Release release) {
       Resources.Add(release.Request.Value);
-      LeadTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
+      LeadTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
       release.Succeed();
     }
 
@@ -159,7 +159,7 @@ namespace SimSharp {
         } else if (release.Request.IsAlive) {
           if (!RequestQueue.Remove((ResourcePoolRequest)release.Request))
             throw new InvalidOperationException("Failed to cancel a request.");
-          BreakOffTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
+          BreakOffTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
           release.Request.IsReleased = true;
           release.Succeed();
           ReleaseQueue.Dequeue();

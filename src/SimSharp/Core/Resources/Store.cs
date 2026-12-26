@@ -61,7 +61,7 @@ namespace SimSharp {
       Capacity = capacity;
       PutQueue = new Queue<StorePut>();
       GetQueue = new Queue<StoreGet>();
-      Items = new Queue<StoreItem>(items.Select(x => new StoreItem() { AdmissionDate = environment.Now, Item = x }));
+      Items = new Queue<StoreItem>(items.Select(x => new StoreItem() { AdmissionTime = environment.NowT, Item = x }));
       WhenNewQueue = new List<Event>();
       WhenAnyQueue = new List<Event>();
       WhenFullQueue = new List<Event>();
@@ -133,8 +133,8 @@ namespace SimSharp {
 
     protected virtual void DoPut(StorePut put) {
       if (Items.Count < Capacity) {
-        PutWaitingTime?.Add(Environment.ToDouble(Environment.Now - put.Time));
-        Items.Enqueue(new StoreItem() { AdmissionDate = Environment.Now, Item = put.Value });
+        PutWaitingTime?.Add(Environment.ToDouble(Environment.NowT - put.TimeT));
+        Items.Enqueue(new StoreItem() { AdmissionTime = Environment.NowT, Item = put.Value });
         put.Succeed();
       }
     }
@@ -142,8 +142,8 @@ namespace SimSharp {
     protected virtual void DoGet(StoreGet get) {
       if (Items.Count > 0) {
         var item = Items.Dequeue();
-        GetWaitingTime?.Add(Environment.ToDouble(Environment.Now - get.Time));
-        LeadTime?.Add(Environment.ToDouble(Environment.Now - item.AdmissionDate));
+        GetWaitingTime?.Add(Environment.ToDouble(Environment.NowT - get.TimeT));
+        LeadTime?.Add(Environment.ToDouble(Environment.NowT - item.AdmissionTime));
         get.Succeed(item.Item);
       }
     }
@@ -223,7 +223,7 @@ namespace SimSharp {
   }
 
   public struct StoreItem {
-    public DateTime AdmissionDate;
+    public SimTime AdmissionTime;
     public object Item;
   }
 }

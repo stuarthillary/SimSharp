@@ -67,7 +67,15 @@ Also in Sim# it was decided to base the unit for current time and delays on `Dat
 var env = new Simulation(defaultStep: TimeSpan.FromMinutes(1));
   ```
 
-In that environment, calling `env.TimeoutD(1)` would be equal to calling the more elaborate standard API `env.Timeout(TimeSpan.FromMinutes(1))`. In case timeouts are sampled from a distribution, it is important to distinguish the `TimeoutD(IDistribution<double>)`and `Timeout(IDistribution<TimeSpan>)` methods. Again, the former assumes the unit that is given in `defaultStep`, e.g., minutes as in the case above. For instance, `env.TimeoutD(new Exponential(2))` would indicate a mean of 2 minutes in the above environment, while `env.Timeout(new Exponential(TimeSpan.FromMinutes(2))` would always mean two minutes, regardless of the `defaultStep`. In generally, the `TimeSpan` API is preferred as it already expresses time in the appropriate units.
+In that environment, calling `env.TimeoutD(1)` would be equal to calling the more elaborate standard API `env.Timeout(TimeSpan.FromMinutes(1))`. In case timeouts are sampled from a distribution, it is important to distinguish the `TimeoutD(IDistribution<double>)`and `Timeout(IDistribution<TimeSpan>)` methods. Again, the former assumes the unit that is given in `defaultStep`, e.g., minutes as in the case above. For instance, `env.TimeoutD(new Exponential(2))` would indicate a mean of 2 minutes in the above environment, while `env.Timeout(new ExponentialTime(TimeSpan.FromMinutes(2)))` would always mean two minutes, regardless of the `defaultStep`. In generally, the `TimeSpan` API is preferred as it already expresses time in the appropriate units.
+
+Internally, the simulation clock counts integer ticks. By default, a tick is 100ns long as in `DateTime`. A different length may be chosen, e.g., to simulate in nanoseconds:
+
+  ```csharp
+var env = new Simulation(TimeUnit.Nanosecond, defaultStep: TimeUnit.Microsecond);
+  ```
+
+See [Simulation Time](docs/README.md#simulation-time) in the documentation for the details, and [Upgrading](docs/README.md#upgrading-from-34) if you have code that extends Sim# 3.4.
 
 For shortcuts of the distribution classes a static class `Distributions` exists. You can put `using static SimSharp.Distributions;` in the using declarations and then use those methods without a qualifier. The following code snippet shows this feature.
 

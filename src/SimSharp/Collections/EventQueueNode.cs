@@ -5,7 +5,7 @@ namespace SimSharp {
     /// <summary>
     /// The Priority to insert this node at. Must be set BEFORE adding a node to the queue.
     /// </summary>
-    public DateTime PrimaryPriority { get; set; }
+    public SimTime PrimaryPriority { get; set; }
 
     /// <summary>
     /// An integer priority that will be used to distinguish nodes with the same

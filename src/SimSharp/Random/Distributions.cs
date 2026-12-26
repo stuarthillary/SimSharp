@@ -135,7 +135,7 @@ namespace SimSharp {
         if (count == 0) yield break;
         else throw new ArgumentException($"parameter {nameof(count)} is negative ({count})");
       }
-      var remaining = count;
+      var remaining = _observations.Count;
       foreach (var s in _observations) {
         if (random.NextDouble() * remaining < count) {
           count--;
@@ -222,8 +222,8 @@ namespace SimSharp {
     /// be selected up to M times.
     /// </summary>
     /// <remarks>
-    /// The method is implemented to iterate over all elements respectively until <paramref name="count"/> elements
-    /// are selected. Runtime complexity for selecting M out of a list of N elements is thus O(N).
+    /// The number of elements is not known in advance. Thus, all elements are enumerated before the first one is
+    /// returned (reservoir sampling), but only <paramref name="count"/> elements are kept in memory.
     /// 
     /// Order is preserved, the items are returned in the same relative order as they appear in <paramref name="observations"/>.
     /// 
@@ -242,16 +242,26 @@ namespace SimSharp {
         if (count == 0) yield break;
         else throw new ArgumentException($"parameter {nameof(count)} is negative ({count})");
       }
-      var remaining = count;
+      var chosen = new List<T>();
+      var element = 0;
       foreach (var s in observations) {
-        if (random.NextDouble() * remaining < count) {
-          count--;
-          yield return s;
-          if (count <= 0) yield break;
+        element++;
+        if (chosen.Count < count) {
+          chosen.Add(s);
+          continue;
         }
-        remaining--;
+        // the element is among the chosen ones with a probability of count / element
+        var replace = random.Next(element);
+        if (replace < count) {
+          // append instead of overwriting to preserve the order
+          chosen.RemoveAt(replace);
+          chosen.Add(s);
+        }
       }
-      throw new ArgumentException($"there are not enough items in {nameof(observations)} to choose {count} from without repetition.");
+      if (chosen.Count < count)
+        throw new ArgumentException($"there are not enough items in {nameof(observations)} to choose {count} from without repetition.");
+      foreach (var s in chosen)
+        yield return s;
     }
   }
 

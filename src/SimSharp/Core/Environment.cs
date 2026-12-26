@@ -43,6 +43,10 @@ namespace SimSharp {
     /// The length of a tick of the simulation clock. All times and delays are rounded to
     /// the closest multiple of it, midpoints are rounded away from zero.
     /// </summary>
+    /// <remarks>
+    /// If the tick size was given in the constructor, timeouts and scheduled events with a positive
+    /// delay take at least one tick. Thus, the simulation time advances even if the delay is much shorter.
+    /// </remarks>
     public TimeUnit TickSize { get; }
     // only set when a tick size was given, see ToDouble and ToDuration
     private readonly TimeUnit stepUnit;
@@ -152,6 +156,15 @@ namespace SimSharp {
       return new SimDuration(TickSize.IsDateTimeTick ? span.Ticks : TickSize.FromTimeSpanRounded(span));
     }
 
+    // Delays must not be rounded to 0: a process that repeatedly waits for a short time would never
+    // advance the clock, and negative delays would be accepted. Without a given tick size, the
+    // results have to remain identical to those of a clock that is based on DateTime.
+    private SimDuration ToDelay(double steps) => EnsureNonZero(ToDuration(steps), Math.Sign(steps));
+    private SimDuration ToDelay(TimeSpan span) => EnsureNonZero(ToDuration(span), Math.Sign(span.Ticks));
+    private SimDuration EnsureNonZero(SimDuration rounded, int sign) {
+      return stepUnit.IsValid && rounded == SimDuration.Zero ? new SimDuration(sign) : rounded;
+    }
+
     public TimeSpan ToTimeSpan(SimDuration duration) {
       return TickSize.IsDateTimeTick ? new TimeSpan(duration.Ticks) : TickSize.ToTimeSpan(duration.Ticks);
     }
@@ -191,7 +204,7 @@ namespace SimSharp {
     /// <param name="priority">The priority to rank events at the same time (smaller value = higher priority).</param>
     /// <returns>The scheduled timeout event that was created.</returns>
     public Timeout TimeoutD(double delay, int priority = 0) {
-      return Timeout(ToDuration(delay), priority);
+      return Timeout(ToDelay(delay), priority);
     }
 
     /// <summary>
@@ -223,7 +236,7 @@ namespace SimSharp {
     }
 
     public virtual void ScheduleD(double delay, Event @event) {
-      Schedule(ToDuration(delay), @event);
+      Schedule(ToDelay(delay), @event);
     }
 
     /// <summary>
@@ -247,7 +260,7 @@ namespace SimSharp {
     public void Schedule(TimeSpan delay, Event @event, int priority = 0) {
       if (delay < TimeSpan.Zero)
         throw new ArgumentException("Negative delays are not allowed in Schedule(TimeSpan, Event).");
-      Schedule(ToDuration(delay), @event, priority);
+      Schedule(ToDelay(delay), @event, priority);
     }
 
     /// <summary>
@@ -1063,7 +1076,7 @@ namespace SimSharp {
     /// <param name="duration">The duration distribution in units of defaultstep (defaults to 1 unit = 1 second)</param>
     /// <returns>The timeout event</returns>
     public Timeout TimeoutD(IRandom random, IDistribution<double> duration) {
-      return new Timeout(this, ToDuration(duration.Sample(random)));
+      return new Timeout(this, ToDelay(duration.Sample(random)));
     }
     /// <summary>
     /// This method samples a timeout from the given distribution and expects the duration in units of defaultstep.
@@ -1104,7 +1117,7 @@ namespace SimSharp {
     #region Obsolete code
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutUniformD(IRandom random, double a, double b) {
-      return new Timeout(this, ToDuration(RandUniform(random, a, b)));
+      return new Timeout(this, ToDelay(RandUniform(random, a, b)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutUniformD(double a, double b) {
@@ -1122,7 +1135,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(IRandom random, double low, double high) {
-      return new Timeout(this, ToDuration(RandTriangular(random, low, high)));
+      return new Timeout(this, ToDelay(RandTriangular(random, low, high)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(double low, double high) {
@@ -1140,7 +1153,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(IRandom random, double low, double high, double mode) {
-      return new Timeout(this, ToDuration(RandTriangular(random, low, high, mode)));
+      return new Timeout(this, ToDelay(RandTriangular(random, low, high, mode)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutTriangularD(double low, double high, double mode) {
@@ -1158,7 +1171,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutExponentialD(IRandom random, double mean) {
-      return new Timeout(this, ToDuration(RandExponential(random, mean)));
+      return new Timeout(this, ToDelay(RandExponential(random, mean)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutExponentialD(double mean) {
@@ -1176,7 +1189,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with the bounded distribution class")]
     public Timeout TimeoutNormalPositiveD(IRandom random, double mu, double sigma) {
-      return new Timeout(this, ToDuration(RandNormalPositive(random, mu, sigma)));
+      return new Timeout(this, ToDelay(RandNormalPositive(random, mu, sigma)));
     }
     [Obsolete("Consider to use TimeoutRandom with the bounded distribution class")]
     public Timeout TimeoutNormalPositiveD(double mu, double sigma) {
@@ -1194,7 +1207,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormalD(IRandom random, double mu, double sigma) {
-      return new Timeout(this, ToDuration(RandLogNormal(random, mu, sigma)));
+      return new Timeout(this, ToDelay(RandLogNormal(random, mu, sigma)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormalD(double mu, double sigma) {
@@ -1203,7 +1216,7 @@ namespace SimSharp {
 
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormal2D(IRandom random, double mean, double stdev) {
-      return new Timeout(this, ToDuration(RandLogNormal2(random, mean, stdev)));
+      return new Timeout(this, ToDelay(RandLogNormal2(random, mean, stdev)));
     }
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]
     public Timeout TimeoutLogNormal2D(double mean, double stdev) {

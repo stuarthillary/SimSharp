@@ -54,16 +54,81 @@ namespace SimSharp.Tests {
     }
 
     [Theory]
-    [InlineData(29, 0)] // positive delays may become 0
+    [InlineData(29, 0)]
     [InlineData(30, 1)]
     [InlineData(89, 1)]
     [InlineData(90, 2)]
-    public void TestDelaysAreRoundedToClosestTick(int seconds, long ticks) {
+    public void TestDurationsAreRoundedToClosestTick(int seconds, long ticks) {
       var env = new Simulation(TimeUnit.Minute, defaultStep: TimeUnit.Second);
       Assert.Equal(new SimDuration(ticks), env.ToDuration(TimeSpan.FromSeconds(seconds)));
       Assert.Equal(new SimDuration(ticks), env.ToDuration((double)seconds));
       Assert.Equal(new SimDuration(-ticks), env.ToDuration(TimeSpan.FromSeconds(-seconds)));
       Assert.Equal(new SimDuration(-ticks), env.ToDuration((double)-seconds));
+    }
+
+    [Fact]
+    public void TestPositiveDelaysTakeAtLeastOneTick() {
+      var delays = new Action<Simulation>[] {
+        env => env.Timeout(TimeSpan.FromSeconds(1)),
+        env => env.TimeoutD(1),
+        env => env.TimeoutD(new Constant<double>(1)),
+        env => env.Timeout(new Constant<TimeSpan>(TimeSpan.FromSeconds(1))),
+        env => env.Schedule(TimeSpan.FromSeconds(1), new Event(env)),
+        env => env.ScheduleD(1, new Event(env))
+      };
+      foreach (var delay in delays) {
+        foreach (var env in new[] { new Simulation(TimeUnit.Minute, TimeUnit.Second), new ThreadSafeSimulation(TimeUnit.Minute, TimeUnit.Second) }) {
+          delay(env);
+          Assert.Equal(new SimTime(1), env.PeekT());
+        }
+      }
+    }
+
+    [Fact]
+    public void TestZeroDelaysRemainZero() {
+      var env = new Simulation(TimeUnit.Minute);
+      env.Timeout(TimeSpan.Zero);
+      env.TimeoutD(0);
+      env.Timeout(SimDuration.Zero);
+      env.Run();
+      Assert.Equal(3, env.ProcessedEvents);
+      Assert.Equal(SimTime.Zero, env.NowT);
+    }
+
+    [Fact]
+    public void TestShortNegativeDelaysThrow() {
+      var env = new Simulation(TimeUnit.Minute, defaultStep: TimeUnit.Second);
+      Assert.Throws<ArgumentException>(() => env.TimeoutD(-1));
+      Assert.Throws<ArgumentException>(() => env.ScheduleD(-1, new Event(env)));
+      Assert.Throws<ArgumentException>(() => env.Timeout(TimeSpan.FromSeconds(-1)));
+    }
+
+    [Fact]
+    public void TestRemainingWorkIsFinished() {
+      // the remaining work of 20s is less than half a tick
+      var env = new Simulation(TimeUnit.Minute);
+      var iterations = 0;
+      IEnumerable<Event> Proc() {
+        var remaining = TimeSpan.FromSeconds(80);
+        while (remaining > TimeSpan.Zero && ++iterations < 100) {
+          var start = env.Now;
+          yield return env.Timeout(remaining);
+          remaining -= env.Now - start;
+        }
+      }
+      env.Process(Proc());
+      env.Run();
+      Assert.Equal(2, iterations);
+      Assert.Equal(new SimTime(2), env.NowT);
+    }
+
+    [Fact]
+    public void TestDelaysOfDefaultClockAreOnlyRounded() {
+      // shorter than a tick, the results of existing models must not change
+      var env = new Simulation();
+      env.TimeoutD(1e-9);
+      env.Run();
+      Assert.Equal(SimTime.Zero, env.NowT);
     }
 
     [Fact]

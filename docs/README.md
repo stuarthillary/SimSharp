@@ -105,6 +105,8 @@ using (var get = store.Get()) {
 
 For stores and containers, disposing a completed put or get has no effect. Use `IsTriggered` to check if it was successful, because the item may be handed over at the same time as the timeout occurs. In this case `IsProcessed` may still be false.
 
+A request to a resource is released when it is disposed. It may also be released earlier within the `using` block, because releasing a request again has no effect. Releasing it to a different resource than it was requested from throws an `InvalidOperationException`.
+
 In any case, it is simple to extend the standard resources given that the code is open source. The classes are of moderate complexity, e.g. the *Resource* class is described in about 200 lines of code.
 
 ### Environments

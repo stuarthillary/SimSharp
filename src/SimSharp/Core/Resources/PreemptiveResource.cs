@@ -67,13 +67,21 @@ namespace SimSharp {
     }
 
     public virtual PreemptiveRequest Request(double priority = 1, bool preempt = false) {
-      var request = new PreemptiveRequest(Environment, TriggerRelease, DisposeCallback, priority, preempt);
+      var request = new PreemptiveRequest(Environment, TriggerRelease, DisposeCallback, priority, preempt) { Resource = this };
       RequestQueue.Enqueue(request);
       TriggerRequest();
       return request;
     }
 
+    /// <summary>
+    /// Returns what the request has obtained, or cancels the request if it is still waiting.
+    /// </summary>
+    /// <remarks>
+    /// Releasing a request again has no effect, so it may be released within a using block.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown when the request was made to a different resource.</exception>
     public virtual Release Release(PreemptiveRequest request) {
+      request.EnsureRequestedFrom(this);
       var release = new Release(Environment, request, TriggerRequest);
       ReleaseQueue.Enqueue(release);
       TriggerRelease();
@@ -158,15 +166,20 @@ namespace SimSharp {
     protected virtual void TriggerRelease(Event @event = null) {
       while (ReleaseQueue.Count > 0) {
         var release = ReleaseQueue.Peek();
-        if (release.Request.IsAlive) {
+        if (release.Request.IsReleased) {
+          release.Succeed(); // there is nothing left to release
+          ReleaseQueue.Dequeue();
+        } else if (release.Request.IsAlive) {
           if (!RequestQueue.TryRemove((PreemptiveRequest)release.Request))
             throw new InvalidOperationException("Failed to cancel a request.");
           BreakOffTime?.Add(Environment.ToDouble(Environment.Now - release.Request.Time));
+          release.Request.IsReleased = true;
           release.Succeed();
           ReleaseQueue.Dequeue();
         } else {
           DoRelease(release);
           if (release.IsTriggered) {
+            release.Request.IsReleased = true;
             ReleaseQueue.Dequeue();
             TriggerWhenAny();
             TriggerWhenFull();

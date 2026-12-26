@@ -584,17 +584,17 @@ namespace SimSharp.Tests {
       wallClock.Restart();
       yield return env.Timeout(simulatedDelay); // still runs at 0.5 scale
       _testOutputHelper.WriteLine($"Elapsed: {wallClock.Elapsed} should be at or close to {TimeSpan.FromMilliseconds(2000)}");
-      Assert.True(env.Now == env.StartDate + 2 * simulatedDelay);
+      Assert.True(env.Now == env.StartDate + TimeSpan.FromSeconds(2));
       wh.Set(); // SYNC1
       wallClock.Restart();
       yield return env.Timeout(simulatedDelay); // after the synchronization, realtime scale is set to 2
       _testOutputHelper.WriteLine($"Elapsed: {wallClock.Elapsed} should be at or close to {TimeSpan.FromMilliseconds(500)}");
-      Assert.True(env.Now == env.StartDate + 3 * simulatedDelay);
+      Assert.True(env.Now == env.StartDate + TimeSpan.FromSeconds(3));
       wh.Set(); // SYNC2
       wallClock.Restart();
       yield return env.Timeout(simulatedDelay); // after the syncrhonization, virtual time is used
       _testOutputHelper.WriteLine($"Elapsed: {wallClock.Elapsed} should be at or close to {TimeSpan.Zero}");
-      Assert.True(env.Now == env.StartDate + 4 * simulatedDelay);
+      Assert.True(env.Now == env.StartDate + TimeSpan.FromSeconds(4));
     }
 
     private void MultiThreadInteractor(PseudoRealtimeSimulation env, AutoResetEvent wh) {

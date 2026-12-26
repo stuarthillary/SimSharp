@@ -1,0 +1,13 @@
+<Project>
+
+  <PropertyGroup>
+    <Authors>Andreas Beham</Authors>
+    <Company>HEAL, FH Upper Austria</Company>
+    <Copyright>Andreas Beham</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/heal-research/SimSharp</PackageProjectUrl>
+    <!-- The target framework of the applications, SimSharp.csproj defines those of the library -->
+    <AppTargetFramework>net10.0</AppTargetFramework>
+  </PropertyGroup>
+
+</Project>

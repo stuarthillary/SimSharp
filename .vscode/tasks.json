@@ -7,7 +7,7 @@
             "type": "process",
             "args": [
                 "build",
-                "${workspaceFolder}/src/SimSharp.sln"
+                "${workspaceFolder}/src/SimSharp.slnx"
             ],
             "problemMatcher": "$msCompile",
             "presentation": {
@@ -25,7 +25,7 @@
                 "build",
                 "-c",
                 "Release",
-                "${workspaceFolder}/src/SimSharp.sln"
+                "${workspaceFolder}/src/SimSharp.slnx"
             ],
             "problemMatcher": "$msCompile",
             "presentation": {
@@ -58,7 +58,7 @@
             "type": "shell",
             "args": [
                 "clean",
-                "${workspaceFolder}/src/SimSharp.sln"
+                "${workspaceFolder}/src/SimSharp.slnx"
             ],
             "problemMatcher": "$msCompile",
             "presentation": {

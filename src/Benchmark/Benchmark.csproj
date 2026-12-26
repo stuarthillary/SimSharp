@@ -1,20 +1,15 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net7.0</TargetFramework>
-    <Authors>Andreas Beham</Authors>
+    <TargetFramework>$(AppTargetFramework)</TargetFramework>
     <Version>3.4</Version>
-    <Company>HEAL, FH Upper Austria</Company>
     <Product>Sim# (Benchmarks)</Product>
-    <Description />
-    <Copyright>Andreas Beham</Copyright>
-    <PackageLicenseUrl>https://raw.githubusercontent.com/heal-research/SimSharp/master/LICENSE.txt</PackageLicenseUrl>
-    <PackageProjectUrl>https://github.com/heal-research/SimSharp</PackageProjectUrl>
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="CommandLineParser" Version="2.6.0" />
+    <PackageReference Include="CommandLineParser" />
   </ItemGroup>
 
   <ItemGroup>

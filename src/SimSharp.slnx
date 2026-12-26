@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="../appveyor.yml" />
+    <File Path="../LICENSE.txt" />
+    <File Path="../README.md" />
+    <File Path=".editorconfig" />
+  </Folder>
+  <Project Path="Benchmark/Benchmark.csproj" />
+  <Project Path="Samples/Samples.csproj" />
+  <Project Path="SimSharp/SimSharp.csproj" />
+  <Project Path="Tests/Tests.csproj" />
+</Solution>

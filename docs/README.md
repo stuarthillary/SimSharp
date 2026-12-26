@@ -21,7 +21,7 @@ Sim# is available as a [nuget package](https://www.nuget.org/packages/SimSharp/)
 dotnet add package SimSharp
 ```
 
-It is available for .NET Framework 4.5 and .NET Standard 2.0 and thus can be used with almost any .NET Framework version published since 2012.
+It is available for .NET 10, .NET Standard 2.0, and .NET Framework 4.6.2 or later.
 
 ## Modeling
 
@@ -79,12 +79,12 @@ Finally, the contract category describes whether a certain amount or quantity of
 
 The following resources are implemented:
 
-* **Resource, PriorityResource, PreemptivePriorityResource** - Discrete, Homogeneous, Lease
+* **Resource, PriorityResource, PreemptiveResource** - Discrete, Homogeneous, Lease
 * **ResourcePool** - Discrete, Heterogeneous, Lease
 * **Store, FilterStore, PriorityStore** - Discrete, Heterogeneous, Consume
 * **Container** - Continuous, Homogeneous, Consume
 
-A *Resource* contains a discrete number of homogeneous entities that can be requested and which have to be released back to the resource eventually. It employs a FIFO queue to arrange requests. There exist variants in form of a *PriorityResource* and a *PreemptivePriorityResource* to which requests with a certain priority may be made in both cases. Preemptive resources may additionally retract a processes' lease prematurely. The process that holds the lease is interrupted and has to handle the preemption or fault otherwise.
+A *Resource* contains a discrete number of homogeneous entities that can be requested and which have to be released back to the resource eventually. It employs a FIFO queue to arrange requests. There exist variants in form of a *PriorityResource* and a *PreemptiveResource* to which requests with a certain priority may be made in both cases. Preemptive resources may additionally retract a processes' lease prematurely. The process that holds the lease is interrupted and has to handle the preemption or fault otherwise.
 
 The *ResourcePool* is similar to the above Resource, but consists of identifiable entities. This type is not part of SimPy and has been introduced in Sim\#. This may be useful, for instance when modeling a pool of employees with their individual characteristics, e.g., qualifications. An entity from the resource pool may only be borrowed for some time and has to be returned. Requests to a ResourcePool may specify a filter to define the properties of the individual to be requested (e.g. some qualification).
 
@@ -117,7 +117,7 @@ Starting with Sim# 3.3 we introduce a `PseudoRealtimeSimulation` environment tha
 
 However, this environment allows *switching between real and virtual time* and also accepts a realtime scale so that it can be used to perform faster and slower than the actual real time by a certain factor. It offers to method to control the speed:
 
-* `SetVirtualTime()` will process items as fast as `ThreadSafeSimulation`
+* `SetVirtualtime()` will process items as fast as `ThreadSafeSimulation`
 * `SetRealtime(double scale)` will switch the simulation into realtime mode.
 
 These methods are thread safe and may be called from different threads.
@@ -177,7 +177,7 @@ The kanban control sample shows how a simple production system that uses kanban 
 ##### [MachineShop](../src/Samples/MachineShop.cs) and [MachineShopSpecialist](../src/Samples/MachineShopSpecialist.cs)
 
 - Interrupting other processes
-- Usage of PreemptivePriorityResource and ResourcePool
+- Usage of PreemptiveResource and ResourcePool
 
 In this model a production system with machine break-downs is described. In the event of a break-down the current job is interrupted and suspended until a repairman has been dispatched to fix it. The -Specialist model additionally shows how to use the ResourcePool to model repairman with different characteristics.
 
@@ -202,7 +202,7 @@ This model describes a simple producer-consumer situation. It shows how processe
 
 These model describe a two-step production. The first step may be blocked by the second. The models should show how one process may obtain a resource, but another processes releases that resource.
 
-##### [PseudoRealTimeSample](../src/Samples/PseudoRealTimeSample.cs)
+##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 
 * Running a process that awaits some timeout in realtime
 

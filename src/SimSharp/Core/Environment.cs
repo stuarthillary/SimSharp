@@ -83,7 +83,7 @@ namespace SimSharp {
     public Process ActiveProcess { get; set; }
 
     public TextWriter Logger { get; set; }
-    public int ProcessedEvents { get; protected set; }
+    public long ProcessedEvents { get; protected set; }
 
     /// <summary>
     /// Whether an <see cref="UnhandledFailureException"/> is thrown when an event or

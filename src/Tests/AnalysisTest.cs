@@ -321,5 +321,17 @@ namespace SimSharp.Tests {
         Assert.Equal(new double[] { 10, 10 }, stat.Series.Select(x => x.Duration));
       }
     }
+
+    [Fact]
+    public void TestSampleMonitorCountDoesNotOverflow() {
+      var monitor = new SampleMonitor();
+      monitor.Add(2);
+      // pretend that there were many more samples, adding them would take too long
+      typeof(SampleMonitor).GetProperty(nameof(SampleMonitor.Count)).SetValue(monitor, int.MaxValue);
+      monitor.Add(2 + 2147483648.0);
+      Assert.Equal(int.MaxValue + 1L, monitor.Count);
+      Assert.Equal(3.0, monitor.Mean);
+      Assert.True(monitor.StdDev > 0);
+    }
   }
 }

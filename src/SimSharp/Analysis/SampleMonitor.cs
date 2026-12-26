@@ -39,7 +39,7 @@ namespace SimSharp {
     /// </summary>
     public string Name { get; set; }
 
-    public int Count { get; private set; }
+    public long Count { get; private set; }
 
     public double Min { get; private set; }
     public double Max { get; private set; }

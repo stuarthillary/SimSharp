@@ -715,5 +715,30 @@ namespace SimSharp.Tests {
       Assert.Same(third, queue.Dequeue());
       Assert.Same(fourth, queue.Dequeue());
     }
+
+    private static double[] Draw(Simulation env) => env.Rand(new Uniform(0, 1), 10).ToArray();
+    private static double[] Draw(IRandom random) => new Uniform(0, 1).Sample(random, 10).ToArray();
+
+    [Fact]
+    public void TestResetKeepsCustomRandom() {
+      var random = new SystemRandom(3);
+      var env = new Simulation(random, new DateTime(1970, 1, 1));
+      Draw(env);
+      env.Reset(1);
+      Assert.Equal(Draw(new SystemRandom(1)), Draw(env));
+
+      // the simulation still uses the same instance
+      random.Reinitialise(2);
+      Assert.Equal(Draw(new SystemRandom(2)), Draw(env));
+    }
+
+    [Fact]
+    public void TestResetSeedsDefaultRandom() {
+      foreach (var env in new[] { new Simulation(), new Simulation(5), new ThreadSafeSimulation(5), new PseudoRealtimeSimulation(5) }) {
+        Draw(env);
+        env.Reset(1);
+        Assert.Equal(Draw(new PcgRandom(1)), Draw(env));
+      }
+    }
   }
 }

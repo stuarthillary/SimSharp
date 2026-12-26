@@ -227,10 +227,19 @@ namespace SimSharp {
       return new Timeout(this, delay, priority: priority);
     }
 
+    /// <summary>
+    /// Resets the simulation to its start, removes all events, and seeds the random number generator.
+    /// </summary>
+    /// <remarks>
+    /// The random number generator that was given in the constructor is kept and reinitialised by
+    /// <see cref="IRandom.Reinitialise(int)"/>. If other code uses the same instance, its random
+    /// numbers are affected as well.
+    /// </remarks>
+    /// <param name="randomSeed">The seed for the random number generator.</param>
     public virtual void Reset(int randomSeed) {
       ProcessedEvents = 0;
       NowT = SimTime.Zero;
-      Random = new PcgRandom(randomSeed);
+      Random.Reinitialise(randomSeed);
       ScheduleQ = new EventQueue(InitialMaxEvents);
       normal.Reset();
     }

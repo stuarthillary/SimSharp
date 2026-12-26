@@ -87,5 +87,55 @@ namespace SimSharp.Tests {
         Assert.Throws<ArgumentException>(() => dist.SampleNoRepetition(rand, -1).ToList());
       }
     }
+
+    public static IEnumerable<object[]> NoRepetitionMethods() {
+      yield return new object[] { "list" };
+      yield return new object[] { "online" };
+      yield return new object[] { "simulation" };
+    }
+
+    private static Func<int[], int, IEnumerable<int>> GetNoRepetitionMethod(string method) {
+      var rand = new PcgRandom(42);
+      var env = new Simulation(42);
+      switch (method) {
+        case "list": return (source, count) => new EmpiricalUniform<int>((IReadOnlyList<int>)source).SampleNoRepetition(rand, count);
+        case "online": return (source, count) => EmpiricalUniform<int>.SampleOnlineNoRepetition(rand, source.Select(x => x), count);
+#pragma warning disable CS0618 // obsolete, but still has to work
+        case "simulation": return (source, count) => env.RandChoiceNoRepetition(source, count);
+#pragma warning restore CS0618
+        default: throw new ArgumentException(method);
+      }
+    }
+
+    [Theory]
+    [MemberData(nameof(NoRepetitionMethods))]
+    public void NoRepetitionIsUniformTest(string method) {
+      var sample = GetNoRepetitionMethod(method);
+      var source = Enumerable.Range(0, 6).ToArray();
+      var counts = new Dictionary<string, int>();
+      for (var i = 0; i < 20000; i++) {
+        var chosen = sample(source, 3).ToList();
+        Assert.Equal(3, chosen.Distinct().Count());
+        Assert.Equal(chosen.OrderBy(x => x), chosen); // the order is preserved
+        var key = string.Join(",", chosen);
+        counts[key] = counts.TryGetValue(key, out var c) ? c + 1 : 1;
+      }
+      // each of the 20 combinations is expected 1000 times, with a standard deviation of about 31
+      Assert.Equal(20, counts.Count);
+      Assert.All(counts.Values, c => Assert.InRange(c, 840, 1160));
+    }
+
+    [Theory]
+    [MemberData(nameof(NoRepetitionMethods))]
+    public void NoRepetitionCountTest(string method) {
+      var sample = GetNoRepetitionMethod(method);
+      var source = new[] { 3, 1, 2, 1 };
+      Assert.Equal(source, sample(source, 4));
+      Assert.Empty(sample(source, 0));
+      Assert.Single(sample(source, 1));
+      Assert.Throws<ArgumentException>(() => sample(source, 5).ToList());
+      Assert.Throws<ArgumentException>(() => sample(source, -1).ToList());
+      Assert.Throws<ArgumentException>(() => sample(new int[0], 1).ToList());
+    }
   }
 }

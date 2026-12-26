@@ -891,8 +891,8 @@ namespace SimSharp {
     /// be selected up to M times.
     /// </summary>
     /// <remarks>
-    /// The method is implemented to iterate over all elements respectively until <paramref name="count"/> elements
-    /// are selected. Runtime complexity for selecting M out of a list of N elements is thus O(N).
+    /// The number of elements is not known in advance. Thus, all elements are enumerated before the first one is
+    /// returned (reservoir sampling), but only <paramref name="count"/> elements are kept in memory.
     /// 
     /// Order is preserved, the items are returned in the same relative order as they appear in <paramref name="source"/>.
     /// 
@@ -914,8 +914,8 @@ namespace SimSharp {
     /// Calls <see cref="RandChoiceNoRepetition{T}(IRandom, IEnumerable{T}, int)"/> with the default RNG instance <see cref="Random"/>.
     /// </summary>
     /// <remarks>
-    /// The method is implemented to iterate over all elements respectively until <paramref name="count"/> elements
-    /// are selected. Runtime complexity for selecting M out of a list of N elements is thus O(N).
+    /// The number of elements is not known in advance. Thus, all elements are enumerated before the first one is
+    /// returned (reservoir sampling), but only <paramref name="count"/> elements are kept in memory.
     /// 
     /// Order is preserved, the items are returned in the same relative order as they appear in <paramref name="source"/>.
     /// 

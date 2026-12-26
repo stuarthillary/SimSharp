@@ -1,5 +1,13 @@
 version: '{build}'
 image: Visual Studio 2022
+install:
+# .NET 10 SDK, required by the target frameworks and the slnx solution
+- pwsh: >-
+    Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile dotnet-install.ps1
+
+    ./dotnet-install.ps1 -Channel 10.0 -InstallDir "$env:ProgramFiles\dotnet"
+
+    dotnet --info
 build_script:
 - pwsh: >-
     pushd src

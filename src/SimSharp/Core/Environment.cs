@@ -1094,6 +1094,12 @@ namespace SimSharp {
     public Timeout Timeout(IDistribution<TimeSpan> duration) {
       return new Timeout(this, duration.Sample(Random));
     }
+    public Timeout Timeout(IRandom random, IDistribution<SimDuration> duration) {
+      return new Timeout(this, duration.Sample(random));
+    }
+    public Timeout Timeout(IDistribution<SimDuration> duration) {
+      return new Timeout(this, duration.Sample(Random));
+    }
 
     #region Obsolete code
     [Obsolete("Consider to use TimeoutRandom with an appropriate distribution class")]

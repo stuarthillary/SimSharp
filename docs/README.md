@@ -113,6 +113,8 @@ In any case, it is simple to extend the standard resources given that the code i
 
 Sim# offers several different simulation environments. The default environment is called `Simulation` and is the fastest. There is also a `ThreadSafeSimulation` which synchronises access to the event queue. This is useful if there is a separate thread that may create processes or which may fire events. It should be noted that the simulation itself is not multi-threaded. At any time there may only be a single process that is active. The "simulation thread" is that thread that called the `Run()` method.
 
+A `ThreadSafeSimulation` can also run in the background by calling `RunAsync()`. Such a run can be stopped with `StopAsync()` as soon as `RunAsync()` has returned. Calling `StopAsync()` when the simulation is not running has no effect on later runs.
+
 #### Realtime Simulation
 
 Starting with Sim# 3.3 we introduce a `PseudoRealtimeSimulation` environment that derives from `ThreadSafeSimulation`. It will put the simulation thread to sleep for the duration given by the next event in the queue, i.e., a delay of 5 seconds will put the simulation to sleep 5 seconds. An actual realtime guarantee is however not made. In fact, the overhead of the environment, for instance waking up processes, adding and removing from the event queue, and so on are not accounted for. Thus, this may lag behind the actual wall clock time.

@@ -265,6 +265,13 @@ namespace SimSharp {
       return stopEvent.Value;
     }
 
+    /// <summary>
+    /// Requests that the current run stops before it processes the next event.
+    /// </summary>
+    /// <remarks>
+    /// This has no effect when the simulation is not running. To stop a run that is started in another thread,
+    /// use <see cref="ThreadSafeSimulation.RunAsync(Event)"/>: it can be stopped as soon as that method has returned.
+    /// </remarks>
     public virtual void StopAsync() {
       _stop?.Cancel();
     }
@@ -1112,6 +1119,8 @@ namespace SimSharp {
   /// </remarks>
   public class ThreadSafeSimulation : Simulation {
     protected object _locker;
+    // the stop signal of a run that was requested by RunAsync, but which has not started yet
+    private volatile CancellationTokenSource _requestedStop;
 
     public ThreadSafeSimulation() : this(new DateTime(1970, 1, 1)) { }
     public ThreadSafeSimulation(TimeSpan? defaultStep) : this(new DateTime(1970, 1, 1), defaultStep) { }
@@ -1179,7 +1188,9 @@ namespace SimSharp {
     /// <param name="stopEvent">The event that stops the simulation.</param>
     /// <returns></returns>
     public override object Run(Event stopEvent = null) {
-      _stop = new CancellationTokenSource();
+      // _stop has to be set first, so that StopAsync finds the signal in at least one of the fields
+      _stop = _requestedStop ?? new CancellationTokenSource();
+      _requestedStop = null;
       if (stopEvent != null) {
         if (stopEvent.IsProcessed) {
           return stopEvent.Value;
@@ -1213,11 +1224,11 @@ namespace SimSharp {
     }
 
     public Task<object> RunAsync(TimeSpan duration) {
-      return Task.Run(() => Run(duration));
+      return StartRun(() => Run(duration));
     }
 
     public Task<object> RunAsync(DateTime until) {
-      return Task.Run(() => Run(until));
+      return StartRun(() => Run(until));
     }
 
     /// <summary>
@@ -1226,7 +1237,33 @@ namespace SimSharp {
     /// <param name="stopEvent">The event that stops the simulation.</param>
     /// <returns></returns>
     public Task<object> RunAsync(Event stopEvent = null) {
-      return Task.Run(() => Run(stopEvent));
+      return StartRun(() => Run(stopEvent));
+    }
+
+    private Task<object> StartRun(Func<object> run) {
+      // created here instead of in Run, so that StopAsync works before the other thread has started
+      var stop = new CancellationTokenSource();
+      _requestedStop = stop;
+      return Task.Run(() => {
+        try {
+          return run();
+        } finally {
+          // Run may have thrown before it used the signal, it must not stop a later run
+          if (_requestedStop == stop) _requestedStop = null;
+        }
+      });
+    }
+
+    /// <summary>
+    /// Requests that the current run, or the one started by <see cref="RunAsync(Event)"/>, stops before it processes the next event.
+    /// </summary>
+    /// <remarks>
+    /// This has no effect when the simulation is not running, later runs are not stopped.
+    /// If <see cref="Run(Event)"/> is called in another thread, the request is lost if that run has not started yet.
+    /// </remarks>
+    public override void StopAsync() {
+      _requestedStop?.Cancel();
+      base.StopAsync();
     }
 
     /// <summary>

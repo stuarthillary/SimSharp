@@ -105,7 +105,7 @@ using (var get = store.Get()) {
 } // canceled if it is still waiting
   ```
 
-For stores and containers, disposing a completed put or get has no effect. Use `IsTriggered` to check if it was successful, because the item may be handed over at the same time as the timeout occurs. In this case `IsProcessed` may still be false.
+For stores and containers, disposing a completed put or get has no effect. Use `IsTriggered` to check if it was successful, because the item may be handed over at the same time as the timeout occurs. In this case `IsProcessed` may still be false. The same applies to requests to a resource.
 
 A request to a resource is released when it is disposed. It may also be released earlier within the `using` block, because releasing a request again has no effect. Releasing it to a different resource than it was requested from throws an `InvalidOperationException`.
 

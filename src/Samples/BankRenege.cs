@@ -36,7 +36,8 @@ namespace SimSharp.Samples {
 
         var wait = env.Now - arrive;
 
-        if (req.IsProcessed) {
+        // IsProcessed may still be false if the counter became free just when the patience ran out
+        if (req.IsTriggered) {
           // We got the counter
           env.Log("{0} {1}: waited {2}", env.Now, name, wait);
 

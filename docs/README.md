@@ -239,6 +239,13 @@ Processes that interact with common resources may create highly dynamic behavior
 
 The bank renege sample uses a single shared resource (bank teller) that customers queue for. There is a single queue and each customer has a certain patience for waiting in the queue. When the patience has run out, the customer will leave the queue without doing business. The queue is not explicitly added to the model, but is part of the Resource that models the bank teller. This resource can automatically track statistics on the queue's length and waiting time.
 
+##### [DispatchWarehouse](../src/Samples/DispatchWarehouse.cs)
+
+- Queueing policies of a Store&lt;T&gt;
+- Comparison of several scenarios
+
+Orders with a due date wait in a store until they are picked. The sample processes the same orders with every `QueuePolicy`. The average waiting time does not depend on the policy, but the longest waiting time and the number of late orders do. Idle pickers wait in the store as well, and experienced pickers obtain the next order before temporary staff.
+
 ##### [GasStationRefueling](../src/Samples/GasStationRefueling.cs)
 
 - Combination of discrete (fuel pump) and continuous resource (tank)
@@ -248,7 +255,7 @@ The gas station refueling sample uses both a discrete (fuel pump) and a continuo
 
 ##### [ForkliftTransport](../src/Samples/ForkliftTransport.cs)
 
-- Resources: Store, Resource
+- Resources: Store&lt;T&gt;, Resource
 - Positions that change continuously
 
 This model describes forklifts that transport pallets between two racks and share a charger. It shows how to describe movements and how to create an animated replay.
@@ -277,9 +284,9 @@ The "Hello World" of simulation models. It shows how to perform repetitions and 
 ##### [ProcessCommunication](../src/Samples/ProcessCommunication.cs)
 
 - Interaction between processes
-- Store resource
+- Store&lt;T&gt; resource
 
-This model describes a simple producer-consumer situation. It shows how processes may interact with each other using a Store resource.
+This model describes a simple producer-consumer situation. It shows how processes may interact with each other using a Store&lt;T&gt; resource.
 
 ##### [SimpleShop](../src/Samples/SimpleShop.cs) and [SteelFactory](../src/Samples/SteelFactory.cs)
 

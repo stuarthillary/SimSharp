@@ -17,7 +17,7 @@ namespace SimSharp.Samples {
      * Forklift transport example
      *
      * Covers:
-     *  - Resources: Store
+     *  - Resources: Store<T>
      *  - Resources: Resource
      *  - Positions that change continuously
      *  - Recording an animated replay
@@ -57,12 +57,12 @@ namespace SimSharp.Samples {
       return env.Timeout(duration);
     }
 
-    private IEnumerable<Event> Transport(Simulation env, Forklift forklift, Store inbound, Store outbound, Resource charger) {
+    private IEnumerable<Event> Transport(Simulation env, Forklift forklift, Store<string> inbound, Store<string> outbound, Resource charger) {
       while (true) {
         yield return Drive(env, forklift, Inbound);
         var get = inbound.Get();
         yield return get;
-        forklift.Load = (string)get.Value;
+        forklift.Load = get.Value;
         yield return env.Timeout(HandlingTime);
 
         yield return Drive(env, forklift, Outbound);
@@ -81,7 +81,7 @@ namespace SimSharp.Samples {
       }
     }
 
-    private IEnumerable<Event> PalletGenerator(Simulation env, Store inbound) {
+    private IEnumerable<Event> PalletGenerator(Simulation env, Store<string> inbound) {
       var i = 0;
       while (true) {
         yield return env.Timeout(PalletArrival);
@@ -90,7 +90,7 @@ namespace SimSharp.Samples {
       }
     }
 
-    private IEnumerable<Event> TruckGenerator(Simulation env, Store outbound) {
+    private IEnumerable<Event> TruckGenerator(Simulation env, Store<string> outbound) {
       while (true) {
         yield return env.Timeout(TruckArrival);
         for (var i = 0; i < TruckSize; i++) yield return outbound.Get();
@@ -103,8 +103,8 @@ namespace SimSharp.Samples {
       // Setup and start the simulation
       var env = new Simulation(rseed);
       env.Log("== Forklift transport ==");
-      var inbound = new Store(env, RackSize) { LeadTime = new SampleMonitor(name: "Time in inbound rack") };
-      var outbound = new Store(env, RackSize);
+      var inbound = new Store<string>(env, RackSize) { LeadTime = new SampleMonitor(name: "Time in inbound rack") };
+      var outbound = new Store<string>(env, RackSize);
       var charger = new Resource(env) { Utilization = new TimeSeriesMonitor(env, name: "Charger utilization") };
       var forklifts = Enumerable.Range(1, NumForklifts).Select(x => new Forklift { Name = "Forklift " + x, Position = Movement.At(Charger.X, Charger.Y) }).ToList();
       foreach (var forklift in forklifts)
@@ -124,7 +124,7 @@ namespace SimSharp.Samples {
       env.Log(charger.Utilization.Summarize());
     }
 
-    private Scene CreateScene(Recorder recorder, Store inbound, Store outbound, Resource charger, List<Forklift> forklifts) {
+    private Scene CreateScene(Recorder recorder, Store<string> inbound, Store<string> outbound, Resource charger, List<Forklift> forklifts) {
       const double originX = 170, originY = 170, scale = 15; // pixels per meter
       var inboundTrack = recorder.Track("Inbound rack", inbound);
       var outboundTrack = recorder.Track("Outbound rack", outbound);

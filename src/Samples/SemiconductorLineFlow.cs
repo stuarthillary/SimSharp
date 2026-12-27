@@ -6,8 +6,10 @@
 #endregion
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using SimSharp.Processes;
+using SimSharp.Visualization;
 using static SimSharp.Distributions;
 
 namespace SimSharp.Samples {
@@ -34,10 +36,19 @@ namespace SimSharp.Samples {
     private const double BreakdownPriority = 0, UrgentPriority = 1, NormalPriority = 2;
 
     private class Lot {
+      public int Number { get; set; }
       public bool IsUrgent { get; set; }
       public int RemainingLayers { get; set; } = Layers;
       public bool IsExposed { get; set; }
       public double Priority => IsUrgent ? UrgentPriority : NormalPriority;
+      public override string ToString() => (IsUrgent ? "\u26a1" : "") + Number;
+    }
+
+    private class Tool {
+      public string Name { get; set; }
+      public PreemptiveResource Resource { get; set; }
+      public bool IsBroken { get; set; }
+      public override string ToString() => Name;
     }
 
     private class Scenario {
@@ -53,9 +64,11 @@ namespace SimSharp.Samples {
     }
 
     /// <param name="repetitions">The number of years to simulate for each scenario, at least 2.</param>
-    public void Simulate(int repetitions = 20) {
+    /// <param name="replayFile">If given, a replay of the first two weeks of the current line is written to this HTML file.</param>
+    public void Simulate(int repetitions = 20, string replayFile = null) {
+      var currentLine = new Scenario { Name = "Current line" };
       var scenarios = new[] {
-        new Scenario { Name = "Current line" },
+        currentLine,
         new Scenario { Name = "Second technician", Technicians = 2 },
         new Scenario { Name = "Second scanner", Scanners = 2 },
         new Scenario { Name = "Third etcher", Etchers = 3 },
@@ -73,9 +86,10 @@ namespace SimSharp.Samples {
         Console.WriteLine("{0,-18} {1,9:F1} {2,6:F1} {3,10:F2} +/- {4:F2} {5,18:F2} {6,10:F1} {7,19:F1} {8,13:F0}", scenario.Name, Mean(x => x.LotsPerWeek), Mean(x => x.WIP),
           mean, interval, Mean(x => x.UrgentDays), Mean(x => x.OutageHours), Mean(x => x.TechnicianWaitHours), Mean(x => x.Interruptions));
       }
+      if (replayFile != null) Run(currentLine, 1, replayFile);
     }
 
-    private Result Run(Scenario scenario, int seed) {
+    private Result Run(Scenario scenario, int seed, string replayFile = null) {
       var env = new Simulation(randomSeed: seed, defaultStep: TimeSpan.FromHours(1)) { ThrowOnUnhandledFailure = true };
       var normal = new SampleMonitor();
       var urgent = new SampleMonitor();
@@ -85,12 +99,14 @@ namespace SimSharp.Samples {
       var wip = new TimeSeriesMonitor(env);
       var monitors = new IMonitor[] { normal, urgent, outage, interruptions, technicianWait, wip };
 
-      PreemptiveResource[] CreateTools(int count) {
-        return Enumerable.Range(0, count).Select(_ => new PreemptiveResource(env) { InterruptTime = interruptions }).ToArray();
+      Tool[] CreateTools(string name, int count) {
+        return Enumerable.Range(1, count).Select(i => new Tool {
+          Name = count > 1 ? name + " " + i : name, Resource = new PreemptiveResource(env) { InterruptTime = interruptions }
+        }).ToArray();
       }
-      var scanners = CreateTools(scenario.Scanners);
-      var etchers = CreateTools(scenario.Etchers);
-      var furnace = CreateTools(1).Single();
+      var scanners = CreateTools("Scanner", scenario.Scanners);
+      var etchers = CreateTools("Etcher", scenario.Etchers);
+      var furnace = CreateTools("Furnace", 1).Single();
       var inspector = new PriorityResource(env);
       var technicians = new Resource(env, scenario.Technicians) { WaitingTime = technicianWait };
 
@@ -102,8 +118,15 @@ namespace SimSharp.Samples {
 
       // The exposure continues after a repair, but etching has to be done again. A lot that was
       // interrupted is the next one after the repair, only urgent lots may be processed before.
-      var expose = scanners.Select(x => Use(x, Exposure, PreemptionPolicy.Resume)).ToArray();
-      var etch = etchers.Select(x => Use(x, Etching, PreemptionPolicy.Restart)).ToArray();
+      var expose = scanners.Select(x => Use(x.Resource, Exposure, PreemptionPolicy.Resume)).ToArray();
+      var etch = etchers.Select(x => Use(x.Resource, Etching, PreemptionPolicy.Restart)).ToArray();
+
+      // Batches are only processed again as a whole
+      var oxidation = new Flow<IReadOnlyList<Lot>>()
+        .Attach(furnace.Resource, lots => lots.Min(x => x.Priority), whenPreempted: PreemptionPolicy.Restart)
+        .Delay(Oxidation)
+        .Detach(furnace.Resource);
+      var batching = new BatchStep<Lot>(FurnaceSize, oxidation, MaxFurnaceWait);
 
       var line = new Flow<Lot>() { WIP = wip }
         .RepeatWhile(lot => --lot.RemainingLayers > 0, layer => layer
@@ -115,13 +138,19 @@ namespace SimSharp.Samples {
             .Do(lot => lot.IsExposed = env.Rand(Ratio) >= ReworkRatio))
           .Do(lot => lot.IsExposed = false) // for the next layer
           .Distribute(Routing.LeastBusy, etch)
-          .InBatches(FurnaceSize, MaxFurnaceWait, batch => batch
-            // Batches are only processed again as a whole
-            .Attach(furnace, lots => lots.Min(x => x.Priority), whenPreempted: PreemptionPolicy.Restart)
-            .Delay(Oxidation)
-            .Detach(furnace)))
+          .Then(batching))
         .Do((lot, context) => (lot.IsUrgent ? urgent : normal).Add(env.ToDouble(env.NowT - context.StartTime) / 24));
-      line.Create(env, LotArrival, () => new Lot { IsUrgent = env.Rand(Ratio) < UrgentRatio });
+      var numLots = 0;
+      line.Create(env, LotArrival, () => new Lot { Number = ++numLots, IsUrgent = env.Rand(Ratio) < UrgentRatio });
+
+      if (replayFile != null) {
+        // The steps above do not know about the replay
+        var recorder = new Recorder(env);
+        var (scene, dashboard) = CreateReplay(recorder, scanners, inspector, etchers, batching, oxidation, furnace, technicians, wip, normal, urgent);
+        env.Run(TimeSpan.FromDays(14));
+        recorder.SaveHtml(replayFile, "Semiconductor line", scene, dashboard);
+        return null;
+      }
 
       foreach (var x in monitors) x.Active = false;
       env.Run(Warmup);
@@ -144,14 +173,75 @@ namespace SimSharp.Samples {
     /// <summary>
     /// Breakdowns are a flow as well: they take the tool from the lot and keep it until it is repaired.
     /// </summary>
-    private static void BreakDown(Simulation env, PreemptiveResource tool, Resource technicians, IDistribution<TimeSpan> timeToFailure, IDistribution<TimeSpan> repairTime, ISampleMonitor outage) {
-      var repair = new Flow<string>() { LeadTime = outage }
-        .Attach(tool, _ => BreakdownPriority, preempt: true)
+    private static void BreakDown(Simulation env, Tool tool, Resource technicians, IDistribution<TimeSpan> timeToFailure, IDistribution<TimeSpan> repairTime, ISampleMonitor outage) {
+      var repair = new Flow<Tool>() { LeadTime = outage }
+        .Attach(tool.Resource, _ => BreakdownPriority, preempt: true)
+        .Do(x => x.IsBroken = true)
         .Attach(technicians)
         .Delay(repairTime)
         .Detach(technicians)
-        .Detach(tool);
-      new Flow<string>().RepeatWhile(_ => true, x => x.Delay(timeToFailure).Then(repair)).Start(env, "Breakdown");
+        .Do(x => x.IsBroken = false)
+        .Detach(tool.Resource);
+      new Flow<Tool>().RepeatWhile(_ => true, x => x.Delay(timeToFailure).Then(repair)).Start(env, tool);
+    }
+
+    private static (Scene, Dashboard) CreateReplay(Recorder recorder, Tool[] scanners, PriorityResource inspector, Tool[] etchers,
+        BatchStep<Lot> batching, Flow<IReadOnlyList<Lot>> oxidation, Tool furnace, Resource technicians, TimeSeriesMonitor wip, SampleMonitor normal, SampleMonitor urgent) {
+      // The lots that wait until their batch is complete
+      var collected = new List<Lot>();
+      batching.Entered += (lot, _) => collected.Add(lot);
+      oxidation.Entered += (lots, _) => collected.RemoveAll(lots.Contains);
+
+      var lotShape = Shape.Rectangle(38, 24);
+      Shape GetToolShape(string state) => Shape.Rectangle(110, 40, state == "broken" ? "tomato" : state == "working" ? "mediumseagreen" : "lightgray", showLabel: false);
+      var scene = new Scene(1000, 440)
+        .Text(20, 30, "1. Exposure").Text(530, 30, "2. Inspection, some lots return to 1.")
+        .Text(20, 150, "3. Etching").Text(530, 150, "4. Oxidation in batches, then the next layer starts at 1.")
+        .Text(20, 340, "Broken tools that wait for a technician").Text(530, 340, "In repair");
+
+      void AddTool(string name, IObservableResource resource, Func<string> getState, double x, double y, Shape shape) {
+        var track = recorder.Track(name, resource);
+        var state = recorder.Track(name + " state", getState);
+        scene.Draw(state, GetToolShape, x, y).Value(state, x - 54, y + 36, prefix: name + ": ", size: 13)
+          // the next one is on the right
+          .Entities(track, StateList.Waiting, x - 85, y, dx: -44, shape: shape, max: 8)
+          .Entities(track, StateList.Active, x, y, shape: shape);
+      }
+      string GetState(Tool tool) => tool.IsBroken ? "broken" : tool.Resource.InUse > 0 ? "working" : "idle";
+
+      for (var i = 0; i < scanners.Length; i++) {
+        var tool = scanners[i];
+        AddTool(tool.Name, tool.Resource, () => GetState(tool), 430, 65 + 70 * i, lotShape);
+      }
+      AddTool("Inspector", inspector, () => inspector.InUse > 0 ? "working" : "idle", 930, 65, lotShape);
+      for (var i = 0; i < etchers.Length; i++) {
+        var tool = etchers[i];
+        AddTool(tool.Name, tool.Resource, () => GetState(tool), 430, 185 + 70 * i, lotShape);
+      }
+      for (var i = 0; i < FurnaceSize; i++) {
+        var index = i;
+        var name = recorder.Track("Batch place " + (i + 1), () => index < collected.Count ? collected[index].ToString() : "");
+        scene.Draw(name, x => Shape.Rectangle(40, 26, x == "" ? "lightgray" : "steelblue", showLabel: false), 550 + 44 * i, 185)
+          .Value(name, 536 + 44 * i, 190, size: 13, color: "white");
+      }
+      AddTool(furnace.Name, furnace.Resource, () => GetState(furnace), 930, 255, Shape.Rectangle(38, 24, "steelblue", showLabel: false));
+
+      // A broken tool is displayed here and not where it is used, because these elements are the last ones
+      var technicianTrack = recorder.Track("Technicians", technicians);
+      var broken = Shape.Rectangle(80, 28, "tomato");
+      scene
+        .Entities(technicianTrack, StateList.Waiting, 60, 375, dx: 90, shape: broken)
+        .Entities(technicianTrack, StateList.Active, 570, 375, dx: 90, shape: broken);
+
+      var lots = recorder.Track("Lots in the line", wip);
+      var normalTime = recorder.Track("Normal lots", normal);
+      var urgentTime = recorder.Track("Urgent lots", urgent);
+      scene.Value(lots, 20, 425, suffix: " lots in the line, \u26a1 = urgent, blue at the furnace = a batch of up to " + FurnaceSize + " lots");
+      var dashboard = new Dashboard()
+        .Line("Lots in the line", lots)
+        .Line("Cycle time in days", normalTime, urgentTime)
+        .Table("Statistics", lots, normalTime, urgentTime);
+      return (scene, dashboard);
     }
   }
 }

@@ -35,6 +35,8 @@ namespace SimSharp.Samples {
         Console.WriteLine();
         new DispatchWarehouse().Simulate(replayFile: GetFile(nameof(DispatchWarehouse)));
         Console.WriteLine();
+        new SemiconductorLineFlow().Simulate(replayFile: GetFile(nameof(SemiconductorLineFlow)));
+        Console.WriteLine();
         new ContainerPortFlow().Simulate(replayFile: GetFile(nameof(ContainerPortFlow)));
         return;
       }

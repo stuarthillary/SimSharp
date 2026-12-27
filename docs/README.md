@@ -449,7 +449,7 @@ In this model painted frames are dried in batches and assembled with wheels, whi
 * Repeated visits, rework, batches, and priorities
 * Comparison of scenarios with several repetitions
 
-In this model lots of wafers visit the same tools once for each layer. The tools break down and share a few technicians. The exposure of a lot continues after the repair, while etching and oxidation have to start again. It compares the effect of additional tools with that of another technician. As every tool also has to be repaired, one at the wrong place can even make the line slower.
+In this model lots of wafers visit the same tools once for each layer. The tools break down and share a few technicians. The exposure of a lot continues after the repair, while etching and oxidation have to start again. It compares the effect of additional tools with that of another technician. As every tool also has to be repaired, one at the wrong place can even make the line slower. The replay shows the first two weeks of the line without additional tools or technicians.
 
 ##### [ContainerPortFlow](../src/Samples/ContainerPortFlow.cs)
 

@@ -298,5 +298,93 @@ namespace SimSharp.Tests {
       Assert.Throws<InvalidOperationException>(() => env.Run());
       Assert.Equal(5, env.NowD);
     }
+
+    public static IEnumerable<object[]> ConditionsWithDuplicates() {
+      var conditions = new Dictionary<string, Func<Simulation, Event, Event, Condition>> {
+        { "(a | b) & a", (env, a, b) => (a | b) & a },
+        { "a & (a | b)", (env, a, b) => a & (a | b) },
+        { "(a | b) & (a | b)", (env, a, b) => (a | b) & (a | b) },
+        { "((a | b) | b) & a", (env, a, b) => ((a | b) | b) & a },
+        { "a & (((a | b) | b) | b)", (env, a, b) => a & (((a | b) | b) | b) },
+        { "x & x with x = a | b", (env, a, b) => { var x = a | b; return x & x; } },
+        { "a & a", (env, a, b) => a & a },
+        { "a | a", (env, a, b) => a | a },
+        { "AllOf(a, a, a)", (env, a, b) => new AllOf(env, a, a, a) }
+      };
+      foreach (var c in conditions)
+        foreach (var isProcessed in new[] { false, true })
+          yield return new object[] { c.Key, c.Value, isProcessed };
+    }
+
+    [Theory]
+    [MemberData(nameof(ConditionsWithDuplicates))]
+    public void TestDuplicateEvents(string name, Func<Simulation, Event, Event, Condition> create, bool isProcessed) {
+      var env = new Simulation();
+      var a = env.Timeout(TimeSpan.FromSeconds(1));
+      var b = env.TimeoutD(2);
+      if (isProcessed) env.RunD(1.5);
+      var condition = create(env, a, b);
+      var time = 0.0;
+      condition.AddCallback(_ => time = env.NowD);
+      env.Run();
+      Assert.True(condition.IsOk, name);
+      Assert.Equal(isProcessed ? 1.5 : 1, time);
+      Assert.Equal(new object[] { a }, condition.Value.Keys.Cast<object>());
+    }
+
+    [Theory]
+    [MemberData(nameof(ConditionsWithDuplicates))]
+    public void TestDuplicateEventsFail(string name, Func<Simulation, Event, Event, Condition> create, bool isProcessed) {
+      var env = new Simulation();
+      var a = new Event(env);
+      var b = env.TimeoutD(2);
+      env.TimeoutD(1).AddCallback(_ => a.Fail("cause"));
+      if (isProcessed) a.Defuse(); // nothing is waiting for it when it fails
+      if (isProcessed) env.RunD(1.5);
+      var condition = create(env, a, b);
+      var failures = new List<object>();
+      IEnumerable<Event> Proc() {
+        yield return condition;
+        if (env.ActiveProcess.HandleFault()) failures.Add(env.ActiveProcess.Value);
+      }
+      env.Process(Proc());
+      env.Run();
+      Assert.False(condition.IsOk, name);
+      Assert.Equal(new object[] { "cause" }, failures);
+    }
+
+    [Fact]
+    public void TestDuplicateEventsKeepOrderOfValues() {
+      var env = new Simulation();
+      var a = env.TimeoutD(1);
+      var b = env.TimeoutD(2);
+      var condition = (b & a) & (a & b);
+      env.Run();
+      Assert.Equal(new object[] { b, a }, condition.Value.Keys.Cast<object>());
+    }
+
+    [Fact]
+    public void TestDuplicateEventsAfterResume() {
+      var env = new Simulation();
+      var a = env.TimeoutD(1);
+      var condition = new AllOf(env, a, a);
+      var time = 0.0;
+      env.Process(WaitForAll(new Func<Event>[] { () => condition | env.TimeoutD(0.5) }));
+      env.TimeoutD(0.7).AddCallback(_ => condition.AddCallback(__ => time = env.NowD));
+      env.Run();
+      Assert.Equal(1, time);
+      Assert.Equal(new object[] { a }, condition.Value.Keys.Cast<object>());
+    }
+
+    [Fact]
+    public void TestAnotherFailureIsStillReported() {
+      // both fail at the same time, but only the failure of a is passed on
+      var env = new Simulation();
+      var a = new Event(env);
+      var b = new Event(env);
+      var condition = a & a & b;
+      env.TimeoutD(1).AddCallback(_ => { a.Fail(); b.Fail(); });
+      Assert.Throws<InvalidOperationException>(() => env.Run());
+    }
   }
 }

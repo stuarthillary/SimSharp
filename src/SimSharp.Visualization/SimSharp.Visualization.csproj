@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <SignAssembly>True</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\SimSharp\SimSharp.snk</AssemblyOriginatorKeyFile>
+    <Version>0.1.0</Version>
+    <Product>Sim# (Visualization)</Product>
+    <Description>Records the state of Sim# models and replays it in the browser.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- This is a prototype, it is not published yet -->
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SimSharp\SimSharp.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Player.html" LogicalName="SimSharp.Visualization.Player.html" />
+  </ItemGroup>
+
+</Project>

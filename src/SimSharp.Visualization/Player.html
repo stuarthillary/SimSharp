@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sim# replay</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --text: #1c2126; --muted: #5d6771; --line: #cfd6dd; --accent: #1f6feb; --chip: 88%; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14181c; --card: #1e2429; --text: #e6eaee; --muted: #9ba6b1; --line: #3a444d; --accent: #58a0ff; --chip: 28%; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 12px; }
+  h2 { font-size: 16px; margin: 0; }
+  .controls, .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; }
+  #play { min-width: 76px; }
+  #time { width: 100%; margin: 12px 0 0; accent-color: var(--accent); }
+  #clock { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+  .muted { color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 34px; margin-top: 6px; }
+  .row > .muted { width: 110px; overflow-wrap: anywhere; }
+  .value { font-variant-numeric: tabular-nums; }
+  .property { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .chip, .free { border-radius: 6px; padding: 3px 10px; border: 1px solid var(--line); }
+  .chip { background: hsl(var(--hue) 60% var(--chip)); }
+  .free { border-style: dashed; color: var(--muted); }
+  #scene { display: block; width: 100%; height: auto; max-height: 75vh; }
+  #scene text { fill: currentColor; }
+  #scene .outline { fill: none; stroke: var(--line); }
+  #scene .shape { stroke: var(--line); }
+  #scene .label { font-size: 12px; text-anchor: middle; dominant-baseline: central; }
+  #scene .symbol { text-anchor: middle; dominant-baseline: central; }
+  #scene .entity { transition: transform .25s ease-in-out; }
+  #scene .entity.moving { transition: none; }
+  @media (prefers-reduced-motion: reduce) { #scene .entity { transition: none; } }
+  summary { cursor: pointer; margin-bottom: 14px; }
+  .bar { height: 26px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <div class="controls">
+    <div class="buttons">
+      <button id="play">Play</button>
+      <button id="prev">Previous change</button>
+      <button id="next">Next change</button>
+      <label>Speed <select id="speed"></select></label>
+      <span id="clock"></span>
+    </div>
+    <input id="time" type="range" min="0" max="10000" step="any" value="0" aria-label="Simulation time">
+  </div>
+  <div class="card" id="drawing" hidden><svg id="scene" role="img"></svg></div>
+  <details id="details" open><summary id="summary">Details</summary><div id="tracks"></div></details>
+</main>
+<script id="recording" type="application/json">/*RECORDING*/</script>
+<script>
+'use strict';
+const data = JSON.parse(document.getElementById('recording').textContent);
+const $ = id => document.getElementById(id);
+const MAX_SLOTS = 50; // free slots are not drawn above this capacity
+const MAX_CHIPS = 100; // per row
+
+document.title = $('title').textContent = data.title;
+const unique = times => [...new Set(times)].sort((a, b) => a - b);
+const isMovement = v => Array.isArray(v); // from x, from y, to x, to y, start, end
+function* seriesTimes(series) {
+  for (const [t, v] of series) {
+    yield t;
+    if (isMovement(v)) { yield v[4]; yield v[5]; }
+  }
+}
+function* allTimes() {
+  for (const track of data.tracks) {
+    yield* seriesTimes(track.values || []);
+    for (const list of Object.values(track.lists || {}))
+      for (const [, from, to] of list) { yield from; if (to != null) yield to; }
+  }
+  for (const entity of Object.values(data.entities))
+    for (const series of Object.values(entity.properties || {})) yield* seriesTimes(series);
+}
+const recorded = unique(allTimes());
+const start = data.tracks.length ? recorded.find(t => data.tracks.some(x => (x.values || []).some(p => p[0] === t)
+  || Object.values(x.lists || {}).some(l => l.some(y => y[1] === t)))) ?? 0 : 0;
+const end = Math.max(data.end, start);
+const changes = recorded.filter(t => t >= start && t <= end);
+
+// index of the last item that is not after time t, or -1
+function lastIndex(items, t, time) {
+  let lo = 0, hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (time(items[mid]) <= t) lo = mid + 1; else hi = mid;
+  }
+  return lo - 1;
+}
+
+// The contents of a list. Moving to a different time only processes the changes in between.
+class List {
+  constructor(stays) {
+    this.current = new Set();
+    this.joins = stays.map(([id, from, to, item], order) => ({ id, from, to: to ?? Infinity, item, order })).sort((a, b) => a.from - b.from);
+    this.leaves = this.joins.filter(x => x.to < Infinity).sort((a, b) => a.to - b.to);
+    this.joined = this.left = 0;
+    this.version = 0; // changes with the contents
+  }
+  moveTo(t) {
+    const before = this.joined + ',' + this.left;
+    while (this.joined < this.joins.length && this.joins[this.joined].from <= t) this.current.add(this.joins[this.joined++]);
+    while (this.left < this.leaves.length && this.leaves[this.left].to <= t) this.current.delete(this.leaves[this.left++]);
+    while (this.left > 0 && this.leaves[this.left - 1].to > t) this.current.add(this.leaves[--this.left]);
+    while (this.joined > 0 && this.joins[this.joined - 1].from > t) this.current.delete(this.joins[--this.joined]);
+    if (before !== this.joined + ',' + this.left) { this.version++; this.order = null; }
+  }
+  sorted() { return this.order ??= [...this.current].sort((a, b) => a.order - b.order); }
+  // An entity stays in the same slot for as long as it uses the resource
+  assignSlots() {
+    const ends = [];
+    for (const stay of this.joins) {
+      const free = ends.findIndex(x => x <= stay.from);
+      stay.slot = free < 0 ? ends.length : free;
+      ends[stay.slot] = stay.to;
+    }
+  }
+}
+
+const number = x => x.toLocaleString('en', { maximumFractionDigits: 2 });
+function valueAt(series, t) {
+  const i = lastIndex(series, t, p => p[0]);
+  return i < 0 ? undefined : series[i][1];
+}
+function format(v, t) {
+  if (v === undefined) return '';
+  if (v === null) return '\u2013';
+  if (isMovement(v)) {
+    return '(' + positionAt(v, t).map(number).join(', ') + ')';
+  }
+  return typeof v === 'number' ? number(v) : typeof v === 'boolean' ? (v ? 'yes' : 'no') : v;
+}
+
+function element(className, text) {
+  const e = document.createElement('div');
+  e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function chip(stay, t) {
+  const entity = data.entities[stay.id];
+  const e = element('chip', entity.label + (stay.item === undefined ? '' : ' \u2192 ' + data.entities[stay.item].label));
+  e.style.setProperty('--hue', (stay.id * 137.5) % 360);
+  for (const [name, series] of Object.entries(entity.properties || {})) {
+    const value = valueAt(series, t);
+    if (value !== undefined) e.append(element('property', name + ': ' + format(value, t)));
+  }
+  return e;
+}
+function row(label, children) {
+  const e = element('row');
+  e.append(element('muted', label), ...children);
+  return e;
+}
+function chips(label, list, t) {
+  const stays = list.sorted(), e = row(label, stays.slice(0, MAX_CHIPS).map(x => chip(x, t)));
+  if (stays.length > MAX_CHIPS) e.append(element('', '+' + (stays.length - MAX_CHIPS) + ' more'));
+  return e;
+}
+function card(name) {
+  const e = element('card'), head = element('head'), title = document.createElement('h2'), status = element('muted'), body = element('');
+  title.textContent = name;
+  head.append(title, status);
+  e.append(head, body);
+  $('tracks').append(e);
+  return { status, body };
+}
+
+// The lists of a track are shared by all views
+const stateTracks = data.tracks.filter(x => x.kind !== 'Value');
+for (const track of stateTracks) {
+  track.state = {};
+  for (const name of ['Active', 'Waiting', 'WaitingToPut', 'Items']) track.state[name] = new List(track.lists[name] || []);
+  track.isPool = track.kind === 'ResourcePool';
+  track.isResource = track.isPool || track.kind === 'Resource';
+  track.isContainer = track.kind === 'Container';
+  track.bounded = track.capacity !== null && track.capacity < (track.isContainer ? 1e300 : 2147483647);
+  track.hasSlots = track.isResource && track.bounded && track.capacity <= MAX_SLOTS;
+  if (track.hasSlots) track.state.Active.assignSlots();
+}
+function levelAt(track, t) {
+  return track.isContainer ? valueAt(track.values, t) ?? 0 : (track.isResource ? track.state.Active : track.state.Items).current.size;
+}
+function highestLevel(track) {
+  if (track.bounded) return track.capacity;
+  let max = 0;
+  if (track.isContainer) for (const [, level] of track.values) max = Math.max(max, level);
+  else {
+    const { joins, leaves } = track.isResource ? track.state.Active : track.state.Items;
+    let left = 0;
+    joins.forEach((x, i) => {
+      while (left < leaves.length && leaves[left].to <= x.from) left++;
+      max = Math.max(max, i + 1 - left);
+    });
+  }
+  return max || 1;
+}
+
+function stateView(track) {
+  const { status, body } = card(track.name);
+  const { state: lists, isPool, isResource, isContainer, bounded } = track;
+  const showsFree = track.hasSlots && !isPool;
+  const scale = isContainer ? highestLevel(track) : 0;
+  const hasProperties = Object.values(track.lists).some(l => l.some(x => data.entities[x[0]].properties));
+  let level, version;
+  return t => {
+    const newLevel = levelAt(track, t), newVersion = Object.values(lists).map(x => x.version).join();
+    if (!hasProperties && newVersion === version && newLevel === level) return;
+    level = newLevel;
+    version = newVersion;
+    status.textContent = number(level) + (bounded ? ' of ' + number(track.capacity) : '') + (isResource ? ' in use' : isContainer ? '' : ' items');
+    body.replaceChildren();
+    if (showsFree) {
+      const slots = Array.from({ length: track.capacity }, () => element('free', 'free'));
+      for (const stay of lists.Active.current) slots[stay.slot] = chip(stay, t);
+      body.append(row('In use', slots));
+    } else if (isResource) body.append(chips('In use', lists.Active, t));
+    if (isResource) {
+      if (isPool) body.append(chips('Available', lists.Items, t));
+      body.append(chips('Waiting', lists.Waiting, t));
+      return;
+    }
+    if (isContainer) {
+      const bar = element('bar'), fill = element('fill');
+      fill.style.width = Math.min(100, 100 * level / scale) + '%';
+      bar.append(fill);
+      body.append(bar);
+    } else body.append(chips('Items', lists.Items, t));
+    body.append(chips('Waiting to get', lists.Waiting, t), chips('Waiting to put', lists.WaitingToPut, t));
+  };
+}
+
+const svg = (name, attributes = {}, text) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attributes)) if (value !== undefined) e.setAttribute(key, value);
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const hue = id => 'hsl(' + (id * 137.5) % 360 + ' 60% var(--chip))';
+function positionAt(movement, t) {
+  const [x0, y0, x1, y1, from, to] = movement, part = t >= to ? 1 : t <= from ? 0 : (t - from) / (to - from);
+  return [x0 + (x1 - x0) * part, y0 + (y1 - y0) * part];
+}
+function drawShape(shape, color, label) {
+  const g = svg('g'), w = shape.width, h = shape.height, fill = shape.color ?? color, text = svg('text', { class: 'label' }, label);
+  if (shape.kind === 'rect') g.append(svg('rect', { class: 'shape', x: -w / 2, y: -h / 2, width: w, height: h, rx: Math.min(4, h / 4), fill }));
+  else if (shape.kind === 'circle') g.append(svg('circle', { class: 'shape', r: w / 2, fill }));
+  else if (shape.kind === 'path') g.append(svg('path', { class: 'shape', d: shape.content, fill }));
+  else {
+    const symbol = svg('text', { class: 'symbol', 'font-size': h }, shape.content);
+    if (shape.color) symbol.style.fill = shape.color;
+    g.append(symbol);
+  }
+  if (shape.kind !== 'rect') text.setAttribute('y', h / 2 + 9);
+  if (shape.label && label !== undefined) g.append(text);
+  return { g, text };
+}
+const place = (g, x, y) => { g.style.transform = 'translate(' + x + 'px, ' + y + 'px)'; };
+
+function sceneView(scene) {
+  const root = $('scene'), background = svg('g'), foreground = svg('g');
+  root.setAttribute('viewBox', '0 0 ' + scene.width + ' ' + scene.height);
+  root.setAttribute('aria-label', data.title);
+  root.append(background, foreground);
+  $('drawing').hidden = false;
+  const shown = new Map(); // the shapes of the entities that are currently displayed
+  const updates = [];
+  const textAt = (e, text) => {
+    const node = svg('text', { x: e.x, y: e.y, 'font-size': e.size }, text);
+    if (e.color) node.style.fill = e.color;
+    background.append(node);
+    return node;
+  };
+  for (const e of scene.elements) {
+    const track = data.tracks[e.track];
+    if (e.type === 'text') textAt(e, e.text);
+    else if (e.type === 'draw') {
+      const { g } = drawShape(e.shape, 'none');
+      place(g, e.x, e.y);
+      background.append(g);
+    } else if (e.type === 'value') {
+      const node = textAt(e);
+      updates.push(t => { node.textContent = (e.prefix ?? '') + (track.state ? number(levelAt(track, t)) : format(valueAt(track.values, t), t)) + (e.suffix ?? ''); });
+    } else if (e.type === 'level') {
+      const max = highestLevel(track), fill = svg('rect', { x: e.x, width: e.width, fill: e.color ?? 'var(--accent)' });
+      background.append(fill, svg('rect', { class: 'outline', x: e.x, y: e.y, width: e.width, height: e.height }));
+      updates.push(t => {
+        const height = e.height * Math.min(1, levelAt(track, t) / max);
+        fill.setAttribute('y', e.y + e.height - height);
+        fill.setAttribute('height', height);
+      });
+    } else if (e.type === 'moving') {
+      const { g, text } = drawShape(e.shape, hue(e.track + 1), track.name), label = data.tracks[e.labelTrack];
+      foreground.append(g);
+      updates.push(t => {
+        const movement = valueAt(track.values, t);
+        g.style.display = movement ? '' : 'none';
+        if (!movement) return;
+        const [x, y] = positionAt(movement, t);
+        place(g, e.x + x * e.scale, e.y + y * e.scale);
+        if (label) text.textContent = format(valueAt(label.values, t), t);
+      });
+    } else if (e.type === 'entities') {
+      const list = track.state[e.list], hasSlots = e.list === 'Active' && track.hasSlots;
+      const more = svg('text', { class: 'label' });
+      background.append(more);
+      updates.push((t, places) => {
+        const stays = hasSlots ? [...list.current] : list.sorted();
+        const count = hasSlots ? track.capacity : stays.length, visible = count > e.max ? e.max - 1 : e.max;
+        let hidden = 0;
+        stays.forEach((stay, i) => {
+          const position = hasSlots ? stay.slot : i;
+          if (position < visible) places.set(stay.id, { x: e.x + position * e.dx, y: e.y + position * e.dy, shape: e.shape });
+          else {
+            places.delete(stay.id); // it must not appear in an earlier element instead
+            hidden++;
+          }
+        });
+        more.textContent = hidden > 0 ? '+' + hidden : '';
+        more.setAttribute('x', e.x + visible * e.dx);
+        more.setAttribute('y', e.y + visible * e.dy);
+      });
+    } else if (e.type === 'movingEntities') {
+      updates.push((t, places) => {
+        for (const { state } of stateTracks) {
+          for (const list of Object.values(state)) {
+            for (const { id } of list.current) {
+              const series = data.entities[id].properties?.[e.property], movement = series && valueAt(series, t);
+              if (!isMovement(movement)) continue;
+              const [x, y] = positionAt(movement, t);
+              places.set(id, { x: e.x + x * e.scale, y: e.y + y * e.scale, shape: e.shape, isMoving: true });
+            }
+          }
+        }
+      });
+    }
+  }
+  return t => {
+    const places = new Map();
+    for (const update of updates) update(t, places);
+    for (const [id, item] of shown) {
+      if (places.get(id)?.shape === item.shape) continue;
+      item.g.remove();
+      if (!places.has(id)) shown.delete(id);
+    }
+    for (const [id, { x, y, shape, isMoving }] of places) {
+      let item = shown.get(id);
+      if (item?.shape !== shape) {
+        const old = item, { g } = drawShape(shape, hue(id), data.entities[id].label);
+        g.classList.add('entity');
+        item = { g, shape };
+        if (old) place(g, old.x, old.y); else place(g, x, y);
+        foreground.append(g);
+        if (old) g.getBoundingClientRect(); // starts the transition at the old position
+        shown.set(id, item);
+      }
+      item.g.classList.toggle('moving', !!isMoving);
+      if (item.x !== x || item.y !== y) place(item.g, x, y);
+      item.x = x;
+      item.y = y;
+    }
+  };
+}
+
+const views = stateTracks.map(stateView);
+const values = data.tracks.filter(x => x.kind === 'Value');
+if (values.length) {
+  const { body } = card('Values');
+  for (const track of values) {
+    const text = element('value');
+    body.append(row(track.name, [text]));
+    views.push(t => { text.textContent = format(valueAt(track.values, t), t); });
+  }
+}
+
+function formatElapsed(t) {
+  if (end < 1) return t.toPrecision(6) + ' s';
+  const pad = x => String(x).padStart(2, '0');
+  const ms = Math.round(t * 1000), s = Math.floor(ms / 1000);
+  return Math.floor(s / 86400) + 'd ' + pad(Math.floor(s / 3600) % 24) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60)
+    + '.' + String(ms % 1000).padStart(3, '0');
+}
+// the start date has no time zone, it is treated as UTC to avoid daylight saving
+const startDate = Date.parse(data.startDate + 'Z');
+function formatDate(t) {
+  const date = new Date(startDate + t * 1000);
+  return isNaN(date) ? '' : date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+const drawScene = data.scene && sceneView(data.scene);
+$('details').open = !data.scene;
+$('summary').hidden = !data.scene;
+$('details').ontoggle = () => show(now);
+
+let now = start, playing = false, last = 0;
+function show(t) {
+  now = Math.min(end, Math.max(start, t));
+  $('time').value = end > start ? 10000 * (now - start) / (end - start) : 0;
+  $('clock').textContent = formatDate(now) + ' (' + formatElapsed(now) + ')';
+  for (const { state } of stateTracks) for (const list of Object.values(state)) list.moveTo(now);
+  if (drawScene) drawScene(now);
+  if ($('details').open) views.forEach(view => view(now));
+}
+function next() {
+  const i = lastIndex(changes, now, x => x) + 1;
+  show(i < changes.length ? changes[i] : end);
+}
+function previous() {
+  let i = lastIndex(changes, now, x => x);
+  if (i >= 0 && changes[i] === now) i--;
+  show(i >= 0 ? changes[i] : start);
+}
+function setPlaying(value) {
+  playing = value;
+  $('play').textContent = playing ? 'Pause' : 'Play';
+  if (playing) { last = performance.now(); requestAnimationFrame(tick); }
+}
+function tick(time) {
+  if (!playing) return;
+  const elapsed = Math.max(0, time - last) / 1000;
+  last = time;
+  const [mode, value] = $('speed').value.split(':');
+  if (mode === 'changes') {
+    // the time between two changes always takes equally long, so that movements remain visible
+    let t = now;
+    for (let budget = elapsed * value; budget > 0 && t < end;) {
+      const i = lastIndex(changes, t, x => x), from = changes[i] ?? start, to = changes[i + 1] ?? end;
+      const remaining = (to - t) / (to - from);
+      t = remaining <= budget ? to : t + budget * (to - from);
+      budget -= remaining;
+    }
+    show(t);
+  } else show(now + elapsed * (end - start) / value);
+  if (now >= end) setPlaying(false); else requestAnimationFrame(tick);
+}
+
+for (const [value, text] of [['changes:1', '1 change per second'], ['changes:3', '3 changes per second'], ['changes:10', '10 changes per second'],
+  ['total:15', 'Whole run in 15 s'], ['total:60', 'Whole run in 1 min'], ['total:300', 'Whole run in 5 min']])
+  $('speed').append(new Option(text, value));
+$('speed').value = 'changes:3';
+$('play').onclick = () => { if (!playing && now >= end) show(start); setPlaying(!playing); };
+$('prev').onclick = () => { setPlaying(false); previous(); };
+$('next').onclick = () => { setPlaying(false); next(); };
+$('time').oninput = e => { setPlaying(false); show(start + (end - start) * e.target.value / 10000); };
+show(start);
+</script>
+</body>
+</html>

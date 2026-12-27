@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SimSharp {
   /// <summary>
@@ -17,11 +18,23 @@ namespace SimSharp {
   /// Put events that attempt to add more to the Container than there is capacity for and
   /// Get events that remove more than there is are backlogged.
   /// </summary>
-  public class Container {
+  public class Container : IObservableState {
 
     public double Capacity { get; protected set; }
 
     public double Level { get; protected set; }
+
+    /// <summary>
+    /// The puts that are waiting for free capacity, in the order in which they were made.
+    /// </summary>
+    /// <remarks>This is a read-only view of the current state, it must not be enumerated while the simulation continues.</remarks>
+    public IEnumerable<ContainerPut> WaitingPuts { get { return PutQueue.Select(x => x); } }
+
+    /// <summary>
+    /// The gets that are waiting for a sufficient level, in the order in which they were made.
+    /// </summary>
+    /// <remarks>This is a read-only view of the current state, it must not be enumerated while the simulation continues.</remarks>
+    public IEnumerable<ContainerGet> WaitingGets { get { return GetQueue.Select(x => x); } }
 
     protected Simulation Environment { get; private set; }
 
@@ -36,6 +49,36 @@ namespace SimSharp {
     public ISampleMonitor PutWaitingTime { get; set; }
     public ITimeSeriesMonitor GetQueueLength { get; set; }
     public ISampleMonitor GetWaitingTime { get; set; }
+
+    /// <inheritdoc/>
+    public event EventHandler<StateChange> Changed;
+
+    /// <inheritdoc/>
+    public IEnumerable<StateChange> CurrentState {
+      get {
+        return GetQueue.Select(x => StateChange.Join(StateList.Waiting, x))
+          .Concat(PutQueue.Select(x => StateChange.Join(StateList.WaitingToPut, x)));
+      }
+    }
+
+    /// <summary>
+    /// Raised immediately after <see cref="Level"/> has changed. The same restrictions as for <see cref="Changed"/> apply.
+    /// </summary>
+    public event EventHandler LevelChanged;
+
+    /// <summary>
+    /// Raises <see cref="LevelChanged"/>. Derived classes have to call this if they change the level on their own.
+    /// </summary>
+    protected virtual void OnLevelChanged() {
+      LevelChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Raises <see cref="Changed"/>. Derived classes have to call this if they change the lists on their own.
+    /// </summary>
+    protected virtual void OnChanged(StateChange change) {
+      Changed?.Invoke(this, change);
+    }
 
     public Container(Simulation environment, double capacity = double.MaxValue, double initial = 0) {
       if (capacity <= 0) throw new ArgumentException("Capacity must be > 0", "capacity");
@@ -56,6 +99,7 @@ namespace SimSharp {
       if (amount > Capacity) throw new ArgumentException("Cannot put more than capacity", "amount");
       var put = new ContainerPut(Environment, TriggerGet, CancelPut, amount);
       PutQueue.Enqueue(put);
+      OnChanged(StateChange.Join(StateList.WaitingToPut, put));
       TriggerPut();
       return put;
     }
@@ -65,6 +109,7 @@ namespace SimSharp {
       if (amount > Capacity) throw new ArgumentException("Cannot get more than capacity", "amount");
       var get = new ContainerGet(Environment, TriggerPut, CancelGet, amount);
       GetQueue.Enqueue(get);
+      OnChanged(StateChange.Join(StateList.Waiting, get));
       TriggerGet();
       return get;
     }
@@ -101,14 +146,20 @@ namespace SimSharp {
     /// Removes a put that is still waiting. The puts behind it may be able to proceed.
     /// </summary>
     protected virtual void CancelPut(Event @event) {
-      if (@event is ContainerPut put && !put.IsTriggered && PutQueue.TryRemove(put)) TriggerPut();
+      if (@event is ContainerPut put && !put.IsTriggered && PutQueue.TryRemove(put)) {
+        OnChanged(StateChange.Leave(StateList.WaitingToPut, put));
+        TriggerPut();
+      }
     }
 
     /// <summary>
     /// Removes a get that is still waiting. The gets behind it may be able to proceed.
     /// </summary>
     protected virtual void CancelGet(Event @event) {
-      if (@event is ContainerGet get && !get.IsTriggered && GetQueue.TryRemove(get)) TriggerGet();
+      if (@event is ContainerGet get && !get.IsTriggered && GetQueue.TryRemove(get)) {
+        OnChanged(StateChange.Leave(StateList.Waiting, get));
+        TriggerGet();
+      }
     }
 
     protected virtual void DoPut(ContainerPut put) {
@@ -116,6 +167,7 @@ namespace SimSharp {
         PutWaitingTime?.Add(Environment.ToDouble(Environment.NowT - put.TimeT));
         Level += put.Amount;
         put.Succeed();
+        OnLevelChanged();
       }
     }
 
@@ -124,6 +176,7 @@ namespace SimSharp {
         GetWaitingTime?.Add(Environment.ToDouble(Environment.NowT - get.TimeT));
         Level -= get.Amount;
         get.Succeed();
+        OnLevelChanged();
       }
     }
 
@@ -133,6 +186,7 @@ namespace SimSharp {
         DoPut(put);
         if (put.IsTriggered) {
           PutQueue.Dequeue();
+          OnChanged(StateChange.Leave(StateList.WaitingToPut, put));
           TriggerWhenAtLeast();
           TriggerWhenChange();
         } else break;
@@ -147,6 +201,7 @@ namespace SimSharp {
         DoGet(get);
         if (get.IsTriggered) {
           GetQueue.Dequeue();
+          OnChanged(StateChange.Leave(StateList.Waiting, get));
           TriggerWhenAtMost();
           TriggerWhenChange();
         } else break;

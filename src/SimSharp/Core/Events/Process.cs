@@ -31,6 +31,21 @@ namespace SimSharp {
     }
 
     /// <summary>
+    /// An optional name that identifies the process, e.g., in a visualization. It has no effect on the simulation.
+    /// </summary>
+    /// <remarks>
+    /// The process does not start before the current event has been processed. Thus, the name can be
+    /// assigned right after the process was created.
+    /// </remarks>
+    public string Name { get; set; }
+
+    /// <summary>
+    /// An optional object of the model that the process represents, e.g., the car whose behavior it describes.
+    /// It has no effect on the simulation, but allows observing the properties of that object.
+    /// </summary>
+    public object Subject { get; set; }
+
+    /// <summary>
     /// Sets up a new process.
     /// The process places an initialize event into the event queue which starts
     /// the process by retrieving events from the generator.

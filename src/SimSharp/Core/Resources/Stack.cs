@@ -17,11 +17,20 @@ namespace SimSharp {
   /// Put are processed in FIFO order.
   /// Get are processed in FIFO order.
   /// </summary>
-  public class Stack {
+  public class Stack : IObservableStore {
 
     public int Capacity { get; protected set; }
 
     public int Count { get { return Items.Count; } }
+
+    /// <inheritdoc/>
+    public IEnumerable<object> StoredItems { get { return Items.Select(x => x.Item); } }
+
+    /// <inheritdoc/>
+    public IEnumerable<StorePut> WaitingPuts { get { return PutQueue.Select(x => x); } }
+
+    /// <inheritdoc/>
+    public IEnumerable<StoreGet> WaitingGets { get { return GetQueue.Select(x => x); } }
 
     protected Simulation Environment { get; private set; }
 
@@ -33,6 +42,7 @@ namespace SimSharp {
     protected List<Event> WhenFullQueue { get; private set; }
     protected List<Event> WhenEmptyQueue { get; private set; }
     protected List<Event> WhenChangeQueue { get; private set; }
+    private long lastItemId;
 
     public ITimeSeriesMonitor Utilization { get; set; }
     public ITimeSeriesMonitor WIP { get; set; }
@@ -41,6 +51,25 @@ namespace SimSharp {
     public ISampleMonitor PutWaitingTime { get; set; }
     public ITimeSeriesMonitor GetQueueLength { get; set; }
     public ISampleMonitor GetWaitingTime { get; set; }
+
+    /// <inheritdoc/>
+    public event EventHandler<StateChange> Changed;
+
+    /// <inheritdoc/>
+    public IEnumerable<StateChange> CurrentState {
+      get {
+        return GetQueue.Select(x => StateChange.Join(StateList.Waiting, x))
+          .Concat(PutQueue.Select(x => StateChange.Join(StateList.WaitingToPut, x)))
+          .Concat(Items.Select(x => StateChange.Join(StateList.Items, x.Item, x.Id, -x.Id)));
+      }
+    }
+
+    /// <summary>
+    /// Raises <see cref="Changed"/>. Derived classes have to call this if they change the lists on their own.
+    /// </summary>
+    protected virtual void OnChanged(StateChange change) {
+      Changed?.Invoke(this, change);
+    }
 
     public Stack(Simulation environment, int capacity = int.MaxValue) {
       if (capacity <= 0) throw new ArgumentException("Capacity must be > 0", "capacity");
@@ -61,7 +90,7 @@ namespace SimSharp {
       Capacity = capacity;
       PutQueue = new Queue<StorePut>();
       GetQueue = new Queue<StoreGet>();
-      Items = new Stack<StoreItem>(items.Select(x => new StoreItem() { AdmissionTime = environment.NowT, Item = x }));
+      Items = new Stack<StoreItem>(items.Select(x => new StoreItem() { AdmissionTime = environment.NowT, Id = ++lastItemId, Item = x }));
       WhenNewQueue = new List<Event>();
       WhenAnyQueue = new List<Event>();
       WhenFullQueue = new List<Event>();
@@ -73,6 +102,7 @@ namespace SimSharp {
     public virtual StorePut Put(object item) {
       var put = new StorePut(Environment, TriggerGet, CancelPut, item);
       PutQueue.Enqueue(put);
+      OnChanged(StateChange.Join(StateList.WaitingToPut, put));
       TriggerPut();
       return put;
     }
@@ -80,6 +110,7 @@ namespace SimSharp {
     public virtual StoreGet Get() {
       var get = new StoreGet(Environment, TriggerPut, CancelGet);
       GetQueue.Enqueue(get);
+      OnChanged(StateChange.Join(StateList.Waiting, get));
       TriggerGet();
       return get;
     }
@@ -121,21 +152,29 @@ namespace SimSharp {
     /// Removes a put that is still waiting. The puts behind it may be able to proceed.
     /// </summary>
     protected virtual void CancelPut(Event @event) {
-      if (@event is StorePut put && !put.IsTriggered && PutQueue.TryRemove(put)) TriggerPut();
+      if (@event is StorePut put && !put.IsTriggered && PutQueue.TryRemove(put)) {
+        OnChanged(StateChange.Leave(StateList.WaitingToPut, put));
+        TriggerPut();
+      }
     }
 
     /// <summary>
     /// Removes a get that is still waiting. The gets behind it may be able to proceed.
     /// </summary>
     protected virtual void CancelGet(Event @event) {
-      if (@event is StoreGet get && !get.IsTriggered && GetQueue.TryRemove(get)) TriggerGet();
+      if (@event is StoreGet get && !get.IsTriggered && GetQueue.TryRemove(get)) {
+        OnChanged(StateChange.Leave(StateList.Waiting, get));
+        TriggerGet();
+      }
     }
 
     protected virtual void DoPut(StorePut put) {
       if (Items.Count < Capacity) {
         PutWaitingTime?.Add(Environment.ToDouble(Environment.NowT - put.TimeT));
-        Items.Push(new StoreItem() { AdmissionTime = Environment.NowT, Item = put.Value });
+        var item = new StoreItem() { AdmissionTime = Environment.NowT, Id = ++lastItemId, Item = put.Value };
+        Items.Push(item);
         put.Succeed();
+        OnChanged(StateChange.Join(StateList.Items, item.Item, item.Id, -item.Id));
       }
     }
 
@@ -145,6 +184,7 @@ namespace SimSharp {
         GetWaitingTime?.Add(Environment.ToDouble(Environment.NowT - get.TimeT));
         LeadTime?.Add(Environment.ToDouble(Environment.NowT - item.AdmissionTime));
         get.Succeed(item.Item);
+        OnChanged(StateChange.Leave(StateList.Items, item.Item, item.Id));
       }
     }
 
@@ -154,6 +194,7 @@ namespace SimSharp {
         DoPut(put);
         if (put.IsTriggered) {
           PutQueue.Dequeue();
+          OnChanged(StateChange.Leave(StateList.WaitingToPut, put));
           TriggerWhenNew();
           TriggerWhenAny();
           TriggerWhenFull();
@@ -171,6 +212,7 @@ namespace SimSharp {
         DoGet(get);
         if (get.IsTriggered) {
           GetQueue.Dequeue();
+          OnChanged(StateChange.Leave(StateList.Waiting, get));
           TriggerWhenEmpty();
           TriggerWhenChange();
         } else break;

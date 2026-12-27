@@ -23,13 +23,19 @@ namespace SimSharp {
   /// <see cref="Process.HandleFault"/> after yielding an event and handle a potential
   /// interruption.
   /// </remarks>
-  public class PreemptiveResource {
+  public class PreemptiveResource : IObservableResource {
 
     public int Capacity { get; protected set; }
 
     public int InUse { get { return Users.Count; } }
 
     public int Remaining { get { return Capacity - InUse; } }
+
+    /// <inheritdoc/>
+    public IEnumerable<Request> WaitingRequests { get { return RequestQueue.InOrder(); } }
+
+    /// <inheritdoc/>
+    public IEnumerable<Request> ActiveRequests { get { return Users.Select(x => x); } }
 
     protected Simulation Environment { get; private set; }
 
@@ -53,6 +59,24 @@ namespace SimSharp {
     /// </summary>
     public ISampleMonitor InterruptTime { get; set; }
 
+    /// <inheritdoc/>
+    public event EventHandler<StateChange> Changed;
+
+    /// <inheritdoc/>
+    public IEnumerable<StateChange> CurrentState {
+      get {
+        return RequestQueue.InOrder().Select(x => StateChange.Join(StateList.Waiting, x, priority: x.Priority))
+          .Concat(Users.Select(x => StateChange.Join(StateList.Active, x)));
+      }
+    }
+
+    /// <summary>
+    /// Raises <see cref="Changed"/>. Derived classes have to call this if they change the lists on their own.
+    /// </summary>
+    protected virtual void OnChanged(StateChange change) {
+      Changed?.Invoke(this, change);
+    }
+
     public PreemptiveResource(Simulation environment, int capacity = 1) {
       if (capacity <= 0) throw new ArgumentException("Capacity must be > 0.", "capacity");
       Environment = environment;
@@ -69,6 +93,7 @@ namespace SimSharp {
     public virtual PreemptiveRequest Request(double priority = 1, bool preempt = false) {
       var request = new PreemptiveRequest(Environment, TriggerRelease, DisposeCallback, priority, preempt) { Resource = this };
       RequestQueue.Enqueue(request);
+      OnChanged(StateChange.Join(StateList.Waiting, request, priority: priority));
       TriggerRequest();
       return request;
     }
@@ -130,6 +155,7 @@ namespace SimSharp {
           InterruptTime?.Add(Environment.ToDouble(Environment.NowT - usageSince));
           preempt.IsPreempted = true;
           Users.Remove(preempt);
+          OnChanged(StateChange.Leave(StateList.Active, preempt));
           preempt.Owner?.Interrupt(new Preempted(Environment, request.Owner, usageSince));
         }
       }
@@ -137,12 +163,14 @@ namespace SimSharp {
         WaitingTime?.Add(Environment.ToDouble(Environment.NowT - request.TimeT));
         Users.Add(request);
         request.Succeed();
+        OnChanged(StateChange.Join(StateList.Active, request));
       }
     }
 
     protected virtual void DoRelease(Release release) {
       var req = (PreemptiveRequest)release.Request;
-      if (!Users.Remove(req) && !req.IsPreempted)
+      if (Users.Remove(req)) OnChanged(StateChange.Leave(StateList.Active, req));
+      else if (!req.IsPreempted)
         throw new InvalidOperationException("Released request does not have a user.");
       LeadTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
       release.Succeed();
@@ -154,6 +182,7 @@ namespace SimSharp {
         DoRequest(request);
         if (request.IsTriggered) {
           RequestQueue.Dequeue();
+          OnChanged(StateChange.Leave(StateList.Waiting, request));
           TriggerWhenEmpty();
           TriggerWhenChange();
         } else break;
@@ -172,6 +201,7 @@ namespace SimSharp {
         } else if (release.Request.IsAlive) {
           if (!RequestQueue.TryRemove((PreemptiveRequest)release.Request))
             throw new InvalidOperationException("Failed to cancel a request.");
+          OnChanged(StateChange.Leave(StateList.Waiting, release.Request));
           BreakOffTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
           release.Request.IsReleased = true;
           release.Succeed();

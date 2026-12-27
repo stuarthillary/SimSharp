@@ -417,6 +417,21 @@ namespace SimSharp {
     }
 
     /// <summary>
+    /// Raised before the clock advances, i.e., when everything at the current time has been processed.
+    /// </summary>
+    /// <remarks>
+    /// This allows observing how the model changes over time without adding events. Handlers should only
+    /// observe and must not interact with the simulation. In realtime, it is raised before the delay. It may be
+    /// raised again for the same time if the delay is interrupted. It is not raised at the end
+    /// of a run, use <see cref="RunFinished"/> in addition.
+    /// </remarks>
+    public event EventHandler ClockAdvancing;
+    private protected void OnClockAdvancing(SimTime now) {
+      // the schedule must not be empty
+      if (ClockAdvancing != null && ScheduleQ.First.PrimaryPriority > now) ClockAdvancing.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
     /// Performs a single step of the simulation, i.e. process a single event
     /// </summary>
     /// <remarks>
@@ -425,6 +440,7 @@ namespace SimSharp {
     /// <exception cref="EmptyScheduleException">Thrown when no events are scheduled.</exception>
     public virtual void Step() {
       ThrowIfScheduleIsEmpty();
+      OnClockAdvancing(NowT);
       Event evt;
       var next = ScheduleQ.Dequeue();
       NowT = next.PrimaryPriority;
@@ -1442,6 +1458,7 @@ namespace SimSharp {
       Event evt;
       lock (_locker) {
         ThrowIfScheduleIsEmpty();
+        OnClockAdvancing(NowT);
         var next = ScheduleQ.Dequeue();
         NowT = next.PrimaryPriority;
         evt = next.Event;
@@ -1570,6 +1587,7 @@ namespace SimSharp {
       CancellationTokenSource delayCtrl = null;
       lock (_locker) {
         ThrowIfScheduleIsEmpty();
+        OnClockAdvancing(base.NowT);
         if (IsRunningInRealtime) {
           rtScale = RealtimeScale;
           var next = ScheduleQ.First.PrimaryPriority;

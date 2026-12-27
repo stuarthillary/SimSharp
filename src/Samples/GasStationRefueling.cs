@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using SimSharp.Visualization;
 using static SimSharp.Distributions;
 
 namespace SimSharp.Samples {
@@ -98,11 +99,14 @@ namespace SimSharp.Samples {
       while (true) {
         i++;
         yield return env.Timeout(CarArrival);
-        env.Process(Car("Car " + i, env, gasStation, fuelPump));
+        var name = "Car " + i;
+        env.Process(Car(name, env, gasStation, fuelPump)).Name = name;
       }
     }
 
-    public void Simulate(int rseed = RandomSeed) {
+    /// <param name="rseed">The seed of the random number generator.</param>
+    /// <param name="replayFile">If given, a replay of the simulation is written to this HTML file.</param>
+    public void Simulate(int rseed = RandomSeed, string replayFile = null) {
       // Setup and start the simulation
       // Create environment and start processes
       var env = new Simulation(DateTime.Now.Date, rseed);
@@ -118,12 +122,33 @@ namespace SimSharp.Samples {
       env.Process(GasStationControl(env, fuelPump));
       env.Process(CarGenerator(env, gasStation, fuelPump));
 
+      // Observe the resources, the processes do not need to know about this
+      var recorder = replayFile != null ? new Recorder(env) : null;
+      var scene = recorder != null ? CreateScene(recorder, gasStation, fuelPump) : null;
+
       // Execute!
       env.Run(SimTime);
+      recorder?.SaveHtml(replayFile, "Gas station refueling", scene);
       env.Log(gasStation.QueueLength.Summarize());
       env.Log(gasStation.WaitingTime.Summarize());
       env.Log(gasStation.Utilization.Summarize());
       env.Log(fuelPump.Fillrate.Summarize());
+    }
+
+    private Scene CreateScene(Recorder recorder, Resource gasStation, Container fuelPump) {
+      var pumps = recorder.Track("Pumps", gasStation);
+      var tank = recorder.Track("Fuel tank", fuelPump);
+      var car = Shape.Symbol("\U0001F697", 40);
+      var pump = Shape.Symbol("\u26FD", 32);
+      return new Scene(600, 260)
+        .Text(40, 40, "Waiting")
+        .Entities(pumps, StateList.Waiting, 200, 100, dx: -60, shape: car, max: 3)
+        .Text(300, 40, "Pumps")
+        .Draw(pump, 380, 90).Draw(pump, 380, 190)
+        .Entities(pumps, StateList.Active, 320, 90, dx: 0, dy: 100, shape: car)
+        .Text(480, 40, "Tank")
+        .Level(tank, 480, 60, 60, 150)
+        .Value(tank, 480, 235, suffix: " liters");
     }
   }
 }

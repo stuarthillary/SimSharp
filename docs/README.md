@@ -441,6 +441,14 @@ In this model devices are repaired by technicians and occupy a workbench in the 
 
 In this model painted frames are dried in batches and assembled with wheels, which are produced separately. The inspection and the preparation of the documents happen at the same time.
 
+##### [SemiconductorLineFlow](../src/Samples/SemiconductorLineFlow.cs)
+
+* Breakdowns that are modeled as a flow and interrupt the entities at a tool
+* Repeated visits, rework, batches, and priorities
+* Comparison of scenarios with several repetitions
+
+In this model lots of wafers visit the same tools once for each layer. The tools break down and share a few technicians. The exposure of a lot continues after the repair, while etching and oxidation have to start again. It compares the effect of additional tools with that of another technician. As every tool also has to be repaired, one at the wrong place can even make the line slower.
+
 ##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 
 * Running a process that awaits some timeout in realtime

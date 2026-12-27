@@ -34,6 +34,8 @@ namespace SimSharp.Samples {
         new MM1Queueing().Simulate(replayFile: GetFile(nameof(MM1Queueing)));
         Console.WriteLine();
         new DispatchWarehouse().Simulate(replayFile: GetFile(nameof(DispatchWarehouse)));
+        Console.WriteLine();
+        new ContainerPortFlow().Simulate(replayFile: GetFile(nameof(ContainerPortFlow)));
         return;
       }
       // Run all samples one after another
@@ -58,6 +60,14 @@ namespace SimSharp.Samples {
       new KanbanControl().Simulate();
       Console.WriteLine();
       new MM1Queueing().Simulate();
+      Console.WriteLine();
+      new RepairShopFlow().Simulate();
+      Console.WriteLine();
+      new BicycleFactoryFlow().Simulate();
+      Console.WriteLine();
+      new SemiconductorLineFlow().Simulate();
+      Console.WriteLine();
+      new ContainerPortFlow().Simulate();
       Console.WriteLine();
       new PseudoRealtimeSample().Simulate();
     }

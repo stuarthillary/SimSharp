@@ -6,6 +6,7 @@ The documentation covers the following aspects:
 * [Modeling](#modeling)
   + [Processes](#processes)
   + [Resources](#resources)
+  + [Flows](#flows)
   + [Samples](#samples)
   + [Environments](#environments)
   + [Simulation Time](#simulation-time)
@@ -87,7 +88,7 @@ The following resources are implemented:
 * **Store, Store&lt;T&gt;, FilterStore, PriorityStore** - Discrete, Heterogeneous, Consume
 * **Container** - Continuous, Homogeneous, Consume
 
-A *Resource* contains a discrete number of homogeneous entities that can be requested and which have to be released back to the resource eventually. It employs a FIFO queue to arrange requests. There exist variants in form of a *PriorityResource* and a *PreemptiveResource* to which requests with a certain priority may be made in both cases. Preemptive resources may additionally retract a processes' lease prematurely. The process that holds the lease is interrupted and has to handle the preemption or fault otherwise.
+A *Resource* contains a discrete number of homogeneous entities that can be requested and which have to be released back to the resource eventually. It employs a FIFO queue to arrange requests. There exist variants in form of a *PriorityResource* and a *PreemptiveResource* to which requests with a certain priority may be made in both cases. Preemptive resources may additionally retract a processes' lease prematurely. The process that holds the lease is interrupted and has to handle the preemption or fault otherwise. When it requests the resource again, it is the last one among those of the same priority, unless it passes the preempted request to keep its place: `resource.Request(priority, preempt, preemptedRequest)`.
 
 The *ResourcePool* is similar to the above Resource, but consists of identifiable entities. This type is not part of SimPy and has been introduced in Sim\#. This may be useful, for instance when modeling a pool of employees with their individual characteristics, e.g., qualifications. An entity from the resource pool may only be borrowed for some time and has to be returned. Requests to a ResourcePool may specify a filter to define the properties of the individual to be requested (e.g. some qualification).
 
@@ -128,6 +129,134 @@ For stores and containers, disposing a completed put or get has no effect. Use `
 A request to a resource is released when it is disposed. It may also be released earlier within the `using` block, because releasing a request again has no effect. Releasing it to a different resource than it was requested from throws an `InvalidOperationException`.
 
 In any case, it is simple to extend the standard resources given that the code is open source. The classes are of moderate complexity, e.g. the *Resource* class is described in about 200 lines of code.
+
+### Flows
+
+Many models describe entities, e.g., orders or patients, that move through a sequence of steps. The project `SimSharp.Processes` contains such steps, so that they do not have to be written as a process. It is a prototype, which is not part of the nuget package yet, and its API may change.
+
+```csharp
+var flow = new Flow<Order>()
+  .Attach(server)          // wait for the resource and keep it
+  .Delay(ProcessingTime)
+  .Do(order => order.IsDone = true)
+  .Detach(server);         // release the resource
+flow.Create(env, OrderArrival, () => new Order());
+```
+
+`Create` lets new entities arrive, while `Start` lets a single entity enter the flow and returns its process. Each entity is a process of its own and the `Subject` of that process. The number of events is the same as for a handwritten process, but moving through the steps has some overhead: an M/M/1 model takes about 1.2 times as long and allocates about 1.2 times the memory.
+
+`Attach` can be used with `Resource`, `PriorityResource`, `PreemptiveResource` and `ResourcePool`. Priorities and filters may depend on the entity. Resources that are still attached when an entity has completed the last step, leaves, or fails, are released automatically.
+
+An entity that is interrupted fails, unless the reason is that it has lost a *PreemptiveResource* for which another policy was chosen:
+
+| Policy | After losing the resource, the entity |
+| --- | --- |
+| `Fail` (default) | fails and releases all of its resources |
+| `Resume` | requests the resource again and continues with the remaining delay |
+| `Restart` | requests the resource again and repeats the whole delay |
+
+```csharp
+flow.Attach(technician, priority: x => x.IsUrgent ? 0 : 1, preempt: true, whenPreempted: PreemptionPolicy.Resume);
+```
+
+An entity that requests the resource again keeps its place, i.e., it is served before others of the same priority that have requested it later.
+
+`Restart` only affects delays. If the entity is waiting in a queue, for items, a batch, or parallel steps, these go on while the resource is lost, and the entity continues when it has got it back.
+
+Other resources are kept while waiting for the lost one. As with handwritten processes, this may lead to a deadlock when entities wait for each other.
+
+#### Routing Entities
+
+`Distribute` sends each entity to one of several steps, which usually are flows. Afterwards, all of them continue with the next step.
+
+```csharp
+flow.Distribute(Routing.LeastBusy, checkout1, checkout2);   // or RoundRobin, Random
+flow.Distribute(new[] { 0.95, 0.05 }, pack, inspect);       // relative frequencies
+flow.Distribute(order => order.IsGift ? giftWrap : null);   // null: continue without any
+flow.RepeatWhile(part => part.IsDefective, x => x.Attach(machine).Delay(ProcessingTime).Detach(machine));
+```
+
+`LeastBusy` considers the number of entities in each step, whether they are waiting or being served. `RepeatWhile` does the steps at least once.
+
+#### Leaving Early
+
+`Within` lets entities give up if they do not complete some steps in time. They release what they have attached in these steps, optionally do something else, and leave the flow:
+
+```csharp
+flow.Within(Patience, x => x.Attach(counter), otherwise: x => x.Do(customer => customer.IsAngry = true))
+  .Delay(ServiceTime);
+```
+
+In case of a tie, the entity is served. With a limit of zero entities do not wait at all, which can be used to limit how many of them may wait. In the following, customers are turned away if ten others are waiting:
+
+```csharp
+flow.Within(TimeSpan.Zero, x => x.Attach(waitingRoom)) // a Resource with a capacity of 10
+  .Attach(counter).Detach(waitingRoom);
+```
+
+`Leave(condition)` lets entities leave at a certain point. An entity that leaves does not fail, its process succeeds. When it leaves, it also leaves all flows that the current one is part of, except for [parallel steps](#batches-parallel-steps-and-assembly).
+
+#### Queues
+
+Entities that wait for a resource form a queue already. `Queue` is useful if another process decides who is next. The entity waits in a `Store<T>`, which defines the capacity and the order, and continues when the other process gets it:
+
+```csharp
+var orders = new Store<Order>(env, capacity: 20, itemPolicy: QueuePolicy.Priority);
+flow.Queue(orders, priority: x => x.Urgency, whenFull: x => x.Do(order => order.IsRejected = true));
+```
+
+If the store is full, entities leave after doing the steps of `whenFull`. Without it, they wait until there is space. Entities that give up while they are in the store are removed by a get, thus the monitors of the store include them.
+
+#### Batches, Parallel Steps, and Assembly
+
+`InBatches` collects entities, which then move through some steps as a single entity. Afterwards, they continue individually. An incomplete batch starts when its first entity has waited for `maxWait`; without it, entities wait until the batch is complete.
+
+```csharp
+flow.InBatches(size: 20, maxWait: TimeSpan.FromMinutes(30),
+  batch => batch.Attach(oven).Delay(BakingTime).Detach(oven));
+```
+
+The batch attaches resources on its own, while its members keep theirs. A member that is interrupted or gives up drops out. If the batch has already started, it continues with the others, even if none is left, and still contains that member. If the batch fails or leaves, its members do the same.
+
+`InParallel` does several steps at the same time. The entity continues when all of them are completed, or after the first one with `Join.First`, which cancels the others:
+
+```csharp
+flow.InParallel(bloodTest, xRay);
+flow.InParallel(Join.First, courier1, courier2);
+```
+
+The branches use the same entity object. Each of them releases its resources at the end and cannot detach those that were attached before. If a branch fails, the others are cancelled and the entity fails. In contrast to other steps, an entity that leaves in a branch only ends that branch.
+
+`Take` obtains items from a `Store<T>`, e.g., to assemble them. The items may be entities of another flow that ends with `Queue`:
+
+```csharp
+flow.Take(wheels, 2, (bicycle, parts) => bicycle.Wheels = parts);
+```
+
+An entity that gives up before it has obtained all items puts them back into the store. They are treated like new ones, i.e., they are the last in a FIFO store. If the items come from another flow, that one has already continued with the steps after `Queue`, which are not undone. If the store uses priorities, `itemPriority` defines those of the returned items.
+
+#### Observing Steps
+
+Every step has the events `Entered`, `Exited`, `Left`, and `Failed` and the monitors `WIP` and `LeadTime`. A flow is a step as well, so flows can be nested in order to observe a part of them. To access a step, create it and add it with `Then`:
+
+```csharp
+var service = new Delay<Order>(ProcessingTime) { WIP = new TimeSeriesMonitor(env, name: "In service") };
+flow.Then(service);
+```
+
+#### Custom Steps
+
+Everything else can be described by a method that yields events. It is part of the entity's process:
+
+```csharp
+IEnumerable<Event> Refuel(Truck truck, FlowContext context) {
+  yield return fuelTank.Get(truck.MissingFuel);
+  yield return env.Timeout(truck.RefuelTime);
+}
+flow.Then(Refuel);
+```
+
+If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts. While waiting for an event, `context.WaitFor(event)` does this automatically if its events are yielded. The time limits of `Within` and the cancellation of parallel steps are interrupts as well. Their causes are of type `TimeLimitReached` and `BranchCancelled` and must not be handled. With `context.Leave()` the entity leaves the flow, the method should end right after it.
 
 ### Environments
 
@@ -299,6 +428,36 @@ This model describes a simple producer-consumer situation. It shows how processe
 * Acquiring and releasing a resource in separate processes
 
 These model describe a two-step production. The first step may be blocked by the second. The models should show how one process may obtain a resource, but another processes releases that resource.
+
+##### [RepairShopFlow](../src/Samples/RepairShopFlow.cs)
+
+* Usage of a flow instead of handwritten processes
+* Preemption of resources that are attached to an entity
+* Repeating steps and leaving early
+
+In this model devices are repaired by technicians and occupy a workbench in the meantime. Urgent repairs interrupt others, which are continued later. Some repairs have to be repeated and some customers leave because they have to wait for too long.
+
+##### [BicycleFactoryFlow](../src/Samples/BicycleFactoryFlow.cs)
+
+* Batches, parallel steps, and assembly with a flow
+
+In this model painted frames are dried in batches and assembled with wheels, which are produced separately. The inspection and the preparation of the documents happen at the same time.
+
+##### [SemiconductorLineFlow](../src/Samples/SemiconductorLineFlow.cs)
+
+* Breakdowns that are modeled as a flow and interrupt the entities at a tool
+* Repeated visits, rework, batches, and priorities
+* Comparison of scenarios with several repetitions
+
+In this model lots of wafers visit the same tools once for each layer. The tools break down and share a few technicians. The exposure of a lot continues after the repair, while etching and oxidation have to start again. It compares the effect of additional tools with that of another technician. As every tool also has to be repaired, one at the wrong place can even make the line slower.
+
+##### [ContainerPortFlow](../src/Samples/ContainerPortFlow.cs)
+
+* Animated replay of a flow, including movements and breakdowns
+* Several resources that are attached at the same time and individual resources of a *ResourcePool*
+* Parallel steps, time limits, and a store with a limited capacity between two flows
+
+In this model ships are towed to a berth, where a crane unloads their containers while some of them are refueled. Trucks carry the containers away. When a crane breaks down, the ship has to stay at its berth and others have to wait. Ships that would have to wait for too long use a different port. It shows how much delay a single unreliable crane causes, and compares faster repairs with a better crane. The replay shows the first two days with the unreliable crane.
 
 ##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 

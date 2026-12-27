@@ -81,7 +81,7 @@ namespace SimSharp {
       if (capacity <= 0) throw new ArgumentException("Capacity must be > 0.", "capacity");
       Environment = environment;
       Capacity = capacity;
-      RequestQueue = new SimplePriorityQueue<PreemptiveRequest>();
+      RequestQueue = new SimplePriorityQueue<PreemptiveRequest>(PreemptiveRequest.CompareInQueue);
       ReleaseQueue = new Queue<Release>();
       Users = new HashSet<PreemptiveRequest>();
       WhenAnyQueue = new List<Event>();
@@ -91,9 +91,33 @@ namespace SimSharp {
     }
 
     public virtual PreemptiveRequest Request(double priority = 1, bool preempt = false) {
+      return Enqueue(new PreemptiveRequest(Environment, TriggerRelease, DisposeCallback, priority, preempt) { Resource = this });
+    }
+
+    /// <summary>
+    /// Requests the resource again after it was lost to a more important request.
+    /// </summary>
+    /// <remarks>
+    /// The new request keeps the place of the preempted one, i.e., it is served before all requests
+    /// of the same priority that were made later. It does not take the resource from any of these. The monitors treat it like any other request.
+    /// </remarks>
+    /// <param name="priority">The priority of the new request (smaller value = higher priority).</param>
+    /// <param name="preempt">Whether the new request may take the resource from a less important one.</param>
+    /// <param name="preempted">The request that was preempted.</param>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="preempted"/> was not preempted.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="preempted"/> was made to a different resource.</exception>
+    public virtual PreemptiveRequest Request(double priority, bool preempt, PreemptiveRequest preempted) {
+      if (preempted == null) throw new ArgumentNullException(nameof(preempted));
+      preempted.EnsureRequestedFrom(this);
+      if (!preempted.IsPreempted) throw new ArgumentException("The request was not preempted.", nameof(preempted));
       var request = new PreemptiveRequest(Environment, TriggerRelease, DisposeCallback, priority, preempt) { Resource = this };
+      request.TakePlaceOf(preempted);
+      return Enqueue(request);
+    }
+
+    private PreemptiveRequest Enqueue(PreemptiveRequest request) {
       RequestQueue.Enqueue(request);
-      OnChanged(StateChange.Join(StateList.Waiting, request, priority: priority));
+      OnChanged(StateChange.Join(StateList.Waiting, request, priority: request.Priority));
       TriggerRequest();
       return request;
     }
@@ -148,9 +172,9 @@ namespace SimSharp {
     protected virtual void DoRequest(PreemptiveRequest request) {
       if (Users.Count >= Capacity && request.Preempt) {
         // Check if we can preempt another process
-        // MaxItems are the least important according to priorty, time, and preemption flag
-        var preempt = Users.MaxItems(x => x).Last();
-        if (preempt.CompareTo(request) > 0) {
+        // The least important user is the one that would be served last
+        var preempt = Users.Aggregate((max, x) => PreemptiveRequest.CompareInQueue(x, max) >= 0 ? x : max);
+        if (request.CanPreempt(preempt)) {
           var usageSince = preempt.UsageSinceT.Value; // all users have been granted the resource
           InterruptTime?.Add(Environment.ToDouble(Environment.NowT - usageSince));
           preempt.IsPreempted = true;

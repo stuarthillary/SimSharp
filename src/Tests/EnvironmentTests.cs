@@ -388,6 +388,31 @@ namespace SimSharp.Tests {
       Assert.Equal(old, rndNumbers);
     }
 
+    public static IEnumerable<object[]> AllSimulations() {
+      yield return new object[] { new Simulation() };
+      yield return new object[] { new ThreadSafeSimulation() };
+      yield return new object[] { new PseudoRealtimeSimulation() };
+      var virtualTime = new PseudoRealtimeSimulation();
+      virtualTime.SetVirtualtime();
+      yield return new object[] { virtualTime };
+    }
+
+    [Theory]
+    [MemberData(nameof(AllSimulations))]
+    public void StepWithoutEventsTest(Simulation env) {
+      Assert.Throws<EmptyScheduleException>(() => env.Step());
+      Assert.Equal(env.StartDate, env.Now);
+      Assert.Equal(0, env.ProcessedEvents);
+
+      // the simulation can still be used
+      var timeout = env.Timeout(TimeSpan.FromMilliseconds(10));
+      env.Step();
+      Assert.True(timeout.IsProcessed);
+      Assert.Throws<EmptyScheduleException>(() => env.Step());
+      Assert.Equal(env.StartDate + TimeSpan.FromMilliseconds(10), env.Now);
+      Assert.Equal(1, env.ProcessedEvents);
+    }
+
     [Fact]
     public void PseudoRealtimeStepWithoutRunTest() {
       var env = new PseudoRealtimeSimulation();

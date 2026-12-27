@@ -422,13 +422,19 @@ namespace SimSharp {
     /// <remarks>
     /// This method is not thread-safe
     /// </remarks>
+    /// <exception cref="EmptyScheduleException">Thrown when no events are scheduled.</exception>
     public virtual void Step() {
+      ThrowIfScheduleIsEmpty();
       Event evt;
       var next = ScheduleQ.Dequeue();
       NowT = next.PrimaryPriority;
       evt = next.Event;
       evt.Process();
       ProcessedEvents++;
+    }
+
+    private protected void ThrowIfScheduleIsEmpty() {
+      if (ScheduleQ.Count == 0) throw new EmptyScheduleException();
     }
 
     /// <summary>
@@ -1431,9 +1437,11 @@ namespace SimSharp {
     /// <remarks>
     /// This method is thread-safe against manipulations of the event queue
     /// </remarks>
+    /// <exception cref="EmptyScheduleException">Thrown when no events are scheduled.</exception>
     public override void Step() {
       Event evt;
       lock (_locker) {
+        ThrowIfScheduleIsEmpty();
         var next = ScheduleQ.Dequeue();
         NowT = next.PrimaryPriority;
         evt = next.Event;
@@ -1548,11 +1556,20 @@ namespace SimSharp {
       }
     }
 
+    /// <summary>
+    /// Performs a single step of the simulation, i.e. process a single event. In realtime, this
+    /// waits until the event is due. If the wait is interrupted, no event is processed.
+    /// </summary>
+    /// <remarks>
+    /// This method is thread-safe against manipulations of the event queue
+    /// </remarks>
+    /// <exception cref="EmptyScheduleException">Thrown when no events are scheduled.</exception>
     public override void Step() {
       var delay = TimeSpan.Zero;
       double? rtScale = null;
       CancellationTokenSource delayCtrl = null;
       lock (_locker) {
+        ThrowIfScheduleIsEmpty();
         if (IsRunningInRealtime) {
           rtScale = RealtimeScale;
           var next = ScheduleQ.First.PrimaryPriority;

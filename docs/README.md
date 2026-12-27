@@ -317,13 +317,38 @@ var report = Report.CreateBuilder(env)
 
 ## Upgrading from 3.4
 
-Apart from the changes below, models that only use the simulation do not need to be adapted, and they produce the same results as before. This applies as long as the simulation is created without a tick size. Adding one may change the results, because delays given as `double` are rounded differently.
+Most models that only use the simulation do not need to be adapted. The new clock does not change the results as long as the simulation is created without a tick size. Adding one may change them, because delays given as `double` are rounded differently. However, some bugs were fixed that affected the results. The most important changes are listed below.
 
-There are two exceptions. The first is `ErlangTime`, i.e., `ERL(int, TimeSpan)`, which now takes the mean of each phase. Previously, it used the seconds of the `TimeSpan` as a rate, so that `ERL(3, TimeSpan.FromMinutes(5))` had a mean of 0.01 seconds instead of 15 minutes. **Models that use it will produce different results.** To keep the previous behavior, replace a `TimeSpan` of `x` seconds by one of `1 / x` seconds. The property `Lambda` was renamed to `PhaseMean`. `Erlang`, i.e., `ERL(int, double)`, still takes a rate.
+### Changed Results
 
-The second is `Reset(int)`. It now keeps the random number generator that was given to the simulation and calls its `Reinitialise` method. Previously, it was replaced by a `PcgRandom`. This only makes a difference if you use a different generator, or the obsolete class `Environment`. Note that the seed also affects other code that shares the same generator, e.g., another simulation.
+`ErlangTime`, i.e., `ERL(int, TimeSpan)`, now takes the mean of each phase. Previously, it used the seconds of the `TimeSpan` as a rate, so that `ERL(3, TimeSpan.FromMinutes(5))` had a mean of 0.01 seconds instead of 15 minutes. **Models that use it will produce different results.** To keep the previous behavior, replace a `TimeSpan` of `x` seconds by one of `1 / x` seconds. The property `Lambda` was renamed to `PhaseMean`. `Erlang`, i.e., `ERL(int, double)`, still takes a rate.
+
+`Reset(int)` now keeps the random number generator that was given to the simulation and calls its `Reinitialise` method. Previously, it was replaced by a `PcgRandom`. This only makes a difference if you use a different generator, or the obsolete class `Environment`. Note that the seed also affects other code that shares the same generator, e.g., another simulation.
+
+Models may also produce different results if they
+
+* use `Triangular` or `TriangularTime` without a mode and with a lower bound other than 0. The mode is now the center of the interval.
+* call the static methods `LogNormal.Sample` or `LogNormalTime.Sample` with a mean and standard deviation. These returned normally distributed values.
+* choose elements without repetition, e.g., with `RandChoiceNoRepetition`. The first elements were always chosen.
+* have more than 1024 pending events. Events with the same time and priority could be processed in the wrong order.
+* interrupt a process several times at the same time, or before it has started. A process now always starts normally and is interrupted at its first `yield`. Call `HandleFault` after it instead of before.
+* use `Preempted.UsageSince`. This is now the time at which the resource was granted instead of requested.
+* read the `Mean` or `StdDev` of `UniformDiscrete`, or the `StdDev` of `Exponential` or `ExponentialTime`. The samples were not affected.
+
+The statistics of monitors may differ as well:
+
+* The histogram of a `SampleMonitor` counts values that are equal to the upper bound of a bin in that bin. They were counted in the next one.
+* The histogram of a `TimeSeriesMonitor` uses `maxBins` to calculate the width of the bins. It was always 1/20 of the range.
+* A `TimeSeriesMonitor` that is created without an initial value ignores the time before the first one.
+* The median and percentiles of a `TimeSeriesMonitor` include the time since the last change.
+* The `InterruptTime` of a `PreemptiveResource` is the time that the preempted request had been using the resource. It was usually 0.
+* `GetPercentile(0)` of a `SampleMonitor` returns the minimum. It was the average of the two smallest samples.
+
+### Changed Code
 
 The properties `Simulation.ProcessedEvents` and `SampleMonitor.Count` are of type `long` now, because an `int` overflows in long simulations. Code that assigns them to an `int` needs to be changed.
+
+`Step()` throws an `EmptyScheduleException` if no events are scheduled. Previously, this was a `NullReferenceException`.
 
 Code that extends Sim# may need to be adapted:
 
@@ -337,5 +362,6 @@ Code that extends Sim# may need to be adapted:
 | `EventQueue` and `EventQueueNode` with `DateTime` priorities | Use `SimTime` priorities |
 | `new Preempted(by, usageSince)` | `new Preempted(environment, by, usageSince)` with a `SimTime` |
 | `StoreItem.AdmissionDate` | `StoreItem.AdmissionTime`, which is a `SimTime` |
+| `_rtDelayCtrl` of `PseudoRealtimeSimulation` | Is `null` if there is no delay, only use it while holding `_locker` |
 
 In addition, a delay that ends after the year 9999 is now accepted. An exception is only thrown when the date is read, e.g., by `Now`.

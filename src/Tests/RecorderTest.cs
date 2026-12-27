@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using CommunityToolkit.Mvvm.ComponentModel;
 using SimSharp.Visualization;
 using Xunit;
 
@@ -367,6 +368,32 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void GeneratedPropertiesAreRecorded() {
+      var env = new Simulation(TimeSpan.FromMinutes(1));
+      var truck = new GeneratedTruck { Fuel = 1 };
+      var reads = 0;
+      var recorder = new Recorder(env);
+      recorder.DescribeObservable<GeneratedTruck>(x => { reads++; return x.Fuel; }, "Fuel");
+      recorder.DescribeObservable<GeneratedTruck>(x => x.Range, "Range");
+      var track = recorder.Track("store", new Store(env, new object[] { truck }));
+      IEnumerable<Event> Drive() {
+        yield return env.TimeoutD(1);
+        truck.Fuel = 2;
+        yield return env.TimeoutD(1);
+        truck.Fuel = 2; // the same value is not announced
+        yield return env.TimeoutD(1);
+        truck.Fuel = 3;
+        yield return env.TimeoutD(1);
+      }
+      env.Process(Drive());
+      env.Run();
+      IEnumerable<(double, object)> Points(string name) => track.Stays.Single().Entity.Properties[name].Points.Select(x => (env.ToDouble(x.Key - SimTime.Zero), x.Value));
+      Assert.Equal(new[] { (0.0, (object)1.0), (1, 2.0), (3, 3.0) }, Points("Fuel"));
+      Assert.Equal(new[] { (0.0, (object)10.0), (1, 20.0), (3, 30.0) }, Points("Range"));
+      Assert.Equal(3, reads);
+    }
+
+    [Fact]
     public void MovementInterpolates() {
       SimTime T(long ticks) => new SimTime(ticks);
       var movement = Movement.At(1, 2).MoveTo(5, 10, T(100), T(200));
@@ -480,5 +507,13 @@ namespace SimSharp.Tests {
         File.Delete(file);
       }
     }
+  }
+
+  // The setter that raises PropertyChanged is generated
+  public partial class GeneratedTruck : ObservableObject {
+    [ObservableProperty]
+    public partial double Fuel { get; set; }
+
+    public double Range => Fuel * 10; // is read after a change of Fuel
   }
 }

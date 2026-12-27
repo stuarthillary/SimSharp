@@ -466,7 +466,7 @@ function statisticsOf(track) {
   const points = pointsOf(track), isSamples = track.kind === 'Samples';
   const add = (s, value, weight) => {
     if (value === null) return s;
-    const total = s.total + weight, mean = total > 0 ? s.mean + (value - s.mean) * weight / total : value;
+    const total = s.total + weight, mean = s.total > 0 ? s.mean + (value - s.mean) * weight / total : value;
     return { total, mean, squares: s.squares + (value - s.mean) * (value - mean) * weight, min: Math.min(s.min, value), max: Math.max(s.max, value) };
   };
   // the statistics that include a sample, or everything before a value because it is not known yet how long it lasts

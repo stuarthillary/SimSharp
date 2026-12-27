@@ -419,7 +419,7 @@ var dashboard = new Dashboard()
 recorder.SaveHtml("replay.html", "Bank", scene, dashboard);
 ```
 
-Any track with numbers can be used, a monitor is not necessary. For a resource it is the usage, for a container the level, and for a store the number of items. The statistics are calculated from the recording. They are the same as those of the monitors if the whole time is recorded, except that minimum and maximum do not include values that were replaced at the same time. The dashboard is optional, as is the scene. The samples [BankRenege](../src/Samples/BankRenege.cs), [GasStationRefueling](../src/Samples/GasStationRefueling.cs), and [KanbanControl](../src/Samples/KanbanControl.cs) have one.
+Any track with numbers can be used, a monitor is not necessary. For a resource it is the usage, for a container the level, and for a store the number of items. The statistics are calculated from the recording. They are the same as those of the monitors if the whole time is recorded, except that minimum and maximum do not include values that were replaced at the same time. The dashboard is optional, as is the scene. The samples [BankRenege](../src/Samples/BankRenege.cs), [GasStationRefueling](../src/Samples/GasStationRefueling.cs), [KanbanControl](../src/Samples/KanbanControl.cs), and [MM1Queueing](../src/Samples/MM1Queueing.cs) have one.
 
 #### Observing the State
 

@@ -302,6 +302,21 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void CustomStepMayYieldAProcessedEventAfterAnInterrupt() {
+      IEnumerable<Event> Wait(int entity, FlowContext context) {
+        var processed = env.Timeout(Minutes(1));
+        yield return processed;
+        yield return env.Timeout(Minutes(10));
+        if (context.Process.HandleFault()) Log("interrupted");
+        yield return processed;
+      }
+      var process = new Flow<int>().Then(Wait).Delay(Minutes(1)).Do(_ => Log("done")).Start(env, 0);
+      env.Timeout(Minutes(3)).AddCallback(_ => process.Interrupt());
+      env.Run();
+      Assert.Equal("3:interrupted 4:done", LogText);
+    }
+
+    [Fact]
     public void CustomStepThatIgnoresAnInterruptFails() {
       IEnumerable<Event> Wait(int entity, FlowContext context) {
         yield return env.Timeout(Minutes(10));

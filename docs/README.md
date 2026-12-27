@@ -178,7 +178,7 @@ IEnumerable<Event> Refuel(Truck truck, FlowContext context) {
 flow.Then(Refuel);
 ```
 
-If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts. The next event that is yielded after handling an interrupt must not have been processed already, otherwise the same interrupt is delivered again.
+If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts.
 
 ### Environments
 

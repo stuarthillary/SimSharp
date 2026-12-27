@@ -1500,7 +1500,13 @@ namespace SimSharp {
       protected set => base.NowT = value;
     }
 
+    /// <summary>
+    /// Cancels the current delay, or null if there is none. It is disposed after the delay and
+    /// must therefore only be used while holding <see cref="ThreadSafeSimulation._locker"/>.
+    /// </summary>
     protected CancellationTokenSource _rtDelayCtrl = null;
+    // longer delays are split, because Task.Delay is limited to 24.8 days on .NET Framework
+    private TimeSpan _maxTimerDelay = TimeSpan.FromDays(1);
     protected Stopwatch _rtDelayTime = new Stopwatch();
     private double _rtDelayScale = DefaultRealtimeScale; // the scale of the current delay
 
@@ -1545,6 +1551,7 @@ namespace SimSharp {
     public override void Step() {
       var delay = TimeSpan.Zero;
       double? rtScale = null;
+      CancellationTokenSource delayCtrl = null;
       lock (_locker) {
         if (IsRunningInRealtime) {
           rtScale = RealtimeScale;
@@ -1552,7 +1559,8 @@ namespace SimSharp {
           delay = ToTimeSpan(next - base.NowT);
           if (rtScale.Value != 1.0) delay = TimeSpan.FromMilliseconds(delay.TotalMilliseconds / rtScale.Value);
           // there is nothing to stop if Step is called outside of Run
-          _rtDelayCtrl = CancellationTokenSource.CreateLinkedTokenSource(_stop?.Token ?? CancellationToken.None);
+          if (delay > TimeSpan.Zero)
+            _rtDelayCtrl = delayCtrl = CancellationTokenSource.CreateLinkedTokenSource(_stop?.Token ?? CancellationToken.None);
         }
       }
 
@@ -1561,12 +1569,16 @@ namespace SimSharp {
           _rtDelayScale = rtScale.Value;
           _rtDelayTime.Start();
         }
-        Task.Delay(delay, _rtDelayCtrl.Token).ContinueWith(_ => { }).Wait();
+        WaitFor(delay, delayCtrl.Token);
         _rtDelayTime.Stop();
         var observed = _rtDelayTime.Elapsed; // in wall-clock time, same as delay
 
         lock (_locker) {
-          if (_rtDelayCtrl.IsCancellationRequested && observed < delay) {
+          var isCanceled = delayCtrl.IsCancellationRequested;
+          // otherwise, it would remain registered at _stop until the end of the run
+          delayCtrl.Dispose();
+          _rtDelayCtrl = null;
+          if (isCanceled && observed < delay) {
             lock (_timeLocker) {
               NowT = base.NowT + ToModelTime(observed, rtScale.Value);
               _rtDelayTime.Reset();
@@ -1587,6 +1599,16 @@ namespace SimSharp {
       }
       evt.Process();
       ProcessedEvents++;
+    }
+
+    private void WaitFor(TimeSpan delay, CancellationToken token) {
+      var remaining = delay;
+      while (remaining > _maxTimerDelay && !token.IsCancellationRequested) {
+        Task.Delay(_maxTimerDelay, token).ContinueWith(_ => { }).Wait();
+        remaining = delay - _rtDelayTime.Elapsed;
+      }
+      if (remaining > TimeSpan.Zero && !token.IsCancellationRequested)
+        Task.Delay(remaining, token).ContinueWith(_ => { }).Wait();
     }
 
     /// <summary>

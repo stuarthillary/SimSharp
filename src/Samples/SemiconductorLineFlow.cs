@@ -6,7 +6,6 @@
 #endregion
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using SimSharp.Processes;
 using static SimSharp.Distributions;
@@ -32,15 +31,13 @@ namespace SimSharp.Samples {
     private static readonly TimeSpan Duration = TimeSpan.FromDays(365);
 
     // Smaller values are more important
-    private const double BreakdownPriority = 0, InterruptedPriority = 1, UrgentPriority = 2, NormalPriority = 3;
+    private const double BreakdownPriority = 0, UrgentPriority = 1, NormalPriority = 2;
 
     private class Lot {
       public bool IsUrgent { get; set; }
       public int RemainingLayers { get; set; } = Layers;
       public bool IsExposed { get; set; }
-      /// <summary>A lot that was interrupted is still in the tool and has to be the next one after the repair.</summary>
-      public bool IsInTool { get; set; }
-      public double Priority => IsInTool ? InterruptedPriority : IsUrgent ? UrgentPriority : NormalPriority;
+      public double Priority => IsUrgent ? UrgentPriority : NormalPriority;
     }
 
     private class Scenario {
@@ -103,7 +100,8 @@ namespace SimSharp.Samples {
         BreakDown(env, furnace, technicians, EXP(TimeSpan.FromHours(100)), EXP(TimeSpan.FromHours(8)), outage);
       }
 
-      // The exposure continues after a repair, but etching has to be done again
+      // The exposure continues after a repair, but etching has to be done again. A lot that was
+      // interrupted is the next one after the repair, only urgent lots may be processed before.
       var expose = scanners.Select(x => Use(x, Exposure, PreemptionPolicy.Resume)).ToArray();
       var etch = etchers.Select(x => Use(x, Etching, PreemptionPolicy.Restart)).ToArray();
 
@@ -120,9 +118,7 @@ namespace SimSharp.Samples {
           .InBatches(FurnaceSize, MaxFurnaceWait, batch => batch
             // Batches are only processed again as a whole
             .Attach(furnace, lots => lots.Min(x => x.Priority), whenPreempted: PreemptionPolicy.Restart)
-            .Do(lots => SetInTool(lots, true))
             .Delay(Oxidation)
-            .Do(lots => SetInTool(lots, false))
             .Detach(furnace)))
         .Do((lot, context) => (lot.IsUrgent ? urgent : normal).Add(env.ToDouble(env.NowT - context.StartTime) / 24));
       line.Create(env, LotArrival, () => new Lot { IsUrgent = env.Rand(Ratio) < UrgentRatio });
@@ -141,14 +137,8 @@ namespace SimSharp.Samples {
     private static Flow<Lot> Use(PreemptiveResource tool, IDistribution<TimeSpan> duration, PreemptionPolicy whenPreempted) {
       return new Flow<Lot>()
         .Attach(tool, lot => lot.Priority, whenPreempted: whenPreempted)
-        .Do(lot => lot.IsInTool = true)
         .Delay(duration)
-        .Do(lot => lot.IsInTool = false)
         .Detach(tool);
-    }
-
-    private static void SetInTool(IEnumerable<Lot> lots, bool value) {
-      foreach (var x in lots) x.IsInTool = value;
     }
 
     /// <summary>

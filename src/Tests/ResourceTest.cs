@@ -327,6 +327,59 @@ namespace SimSharp.Tests {
       }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PreemptedRequestMayKeepItsPlace(bool keepPlace) {
+      var env = new Simulation(defaultStep: TimeSpan.FromMinutes(1));
+      var res = new PreemptiveResource(env) { WaitingTime = new SampleMonitor(collect: true) };
+      var first = res.Request();
+      env.RunD(1);
+      var waiting = res.Request();
+      env.RunD(1);
+      var important = res.Request(priority: 0, preempt: true);
+      Assert.True(first.IsPreempted);
+      res.Release(first);
+      var again = keepPlace ? res.Request(1, false, first) : res.Request(1);
+      env.RunD(3);
+      res.Release(important);
+      env.RunD(1);
+      Assert.Equal(keepPlace, again.IsTriggered);
+      Assert.Equal(!keepPlace, waiting.IsTriggered);
+      // The time before the preemption is not included
+      if (keepPlace) Assert.Equal(new[] { 0.0, 0, 3 }, ((SampleMonitor)res.WaitingTime).Samples);
+    }
+
+    [Fact]
+    public void RepeatedRequestDoesNotPreemptThoseOfTheSamePriority() {
+      var env = new Simulation(defaultStep: TimeSpan.FromMinutes(1));
+      var res = new PreemptiveResource(env);
+      var first = res.Request();
+      env.RunD(1);
+      var later = res.Request();
+      var important = res.Request(priority: 0, preempt: true);
+      env.RunD(1);
+      res.Release(important);
+      env.RunD(1);
+      Assert.True(later.IsTriggered);
+      var again = res.Request(1, true, first);
+      Assert.False(later.IsPreempted);
+      Assert.False(again.IsTriggered);
+    }
+
+    [Fact]
+    public void OnlyPreemptedRequestsOfTheSameResourceCanBeRepeated() {
+      var env = new Simulation();
+      var res = new PreemptiveResource(env);
+      var request = res.Request();
+      Assert.Throws<ArgumentException>(() => res.Request(1, false, request));
+      Assert.Throws<ArgumentNullException>(() => res.Request(1, false, null));
+      res.Request(0, true);
+      Assert.True(request.IsPreempted);
+      Assert.Throws<InvalidOperationException>(() => new PreemptiveResource(env).Request(1, false, request));
+      res.Request(1, false, request);
+    }
+
     [Fact]
     public void TestPreemptiveResourceTimeout0() {
       var env = new Simulation();

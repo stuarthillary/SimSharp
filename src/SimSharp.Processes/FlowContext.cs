@@ -31,7 +31,7 @@ namespace SimSharp.Processes {
       public IResourceAdapter<T> Adapter;
       public T Entity;
 
-      public override void MakeRequest() => Request = Adapter.Request(Entity);
+      public override void MakeRequest() => Request = Adapter.Request(Entity, Request);
       public override void Release() => Adapter.Release(Request);
     }
 

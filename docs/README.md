@@ -88,7 +88,7 @@ The following resources are implemented:
 * **Store, Store&lt;T&gt;, FilterStore, PriorityStore** - Discrete, Heterogeneous, Consume
 * **Container** - Continuous, Homogeneous, Consume
 
-A *Resource* contains a discrete number of homogeneous entities that can be requested and which have to be released back to the resource eventually. It employs a FIFO queue to arrange requests. There exist variants in form of a *PriorityResource* and a *PreemptiveResource* to which requests with a certain priority may be made in both cases. Preemptive resources may additionally retract a processes' lease prematurely. The process that holds the lease is interrupted and has to handle the preemption or fault otherwise.
+A *Resource* contains a discrete number of homogeneous entities that can be requested and which have to be released back to the resource eventually. It employs a FIFO queue to arrange requests. There exist variants in form of a *PriorityResource* and a *PreemptiveResource* to which requests with a certain priority may be made in both cases. Preemptive resources may additionally retract a processes' lease prematurely. The process that holds the lease is interrupted and has to handle the preemption or fault otherwise. When it requests the resource again, it is the last one among those of the same priority, unless it passes the preempted request to keep its place: `resource.Request(priority, preempt, preemptedRequest)`.
 
 The *ResourcePool* is similar to the above Resource, but consists of identifiable entities. This type is not part of SimPy and has been introduced in Sim\#. This may be useful, for instance when modeling a pool of employees with their individual characteristics, e.g., qualifications. An entity from the resource pool may only be borrowed for some time and has to be returned. Requests to a ResourcePool may specify a filter to define the properties of the individual to be requested (e.g. some qualification).
 
@@ -158,6 +158,8 @@ An entity that is interrupted fails, unless the reason is that it has lost a *Pr
 ```csharp
 flow.Attach(technician, priority: x => x.IsUrgent ? 0 : 1, preempt: true, whenPreempted: PreemptionPolicy.Resume);
 ```
+
+An entity that requests the resource again keeps its place, i.e., it is served before others of the same priority that have requested it later.
 
 `Restart` only affects delays. If the entity is waiting in a queue, for items, a batch, or parallel steps, these go on while the resource is lost, and the entity continues when it has got it back.
 

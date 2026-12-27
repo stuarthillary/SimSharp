@@ -191,6 +191,26 @@ namespace SimSharp.Tests {
       Assert.Equal(0, server.InUse);
     }
 
+    [Theory]
+    // a is interrupted from 2 to 4, and once more from 5 to 6
+    [InlineData(PreemptionPolicy.Resume, false, false, "8:a 13:b 18:c")]
+    [InlineData(PreemptionPolicy.Resume, false, true, "8:a 13:b 18:c")]
+    [InlineData(PreemptionPolicy.Restart, false, false, "11:a 16:b 21:c")]
+    // but more important ones come first
+    [InlineData(PreemptionPolicy.Resume, true, false, "9:urgent 12:a 17:b 22:c")]
+    [InlineData(PreemptionPolicy.Resume, true, true, "9:urgent 12:a 17:b 22:c")]
+    public void InterruptedEntityKeepsItsPlace(PreemptionPolicy policy, bool withUrgent, bool preempt, string expected) {
+      var server = new PreemptiveResource(env);
+      var flow = new Flow<string>()
+        .Attach(server, x => x == "urgent" ? 0.5 : 1, preempt, policy).Delay(Minutes(5)).Detach(server).Do(Log);
+      foreach (var x in new[] { "a", "b", "c" }) flow.Start(env, x); // all at the same time
+      if (withUrgent) env.Timeout(Minutes(3)).AddCallback(_ => flow.Start(env, "urgent"));
+      PreemptAt(server, 2, 2);
+      if (!withUrgent) PreemptAt(server, 5, 1);
+      env.Run();
+      Assert.Equal(expected, LogText);
+    }
+
     [Fact]
     public void DelayCanBePreemptedRepeatedly() {
       var server = new PreemptiveResource(env);

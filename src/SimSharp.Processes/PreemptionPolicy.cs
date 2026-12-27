@@ -9,6 +9,10 @@ namespace SimSharp.Processes {
   /// <summary>
   /// What an entity does when an attached resource is taken from it by a more important request.
   /// </summary>
+  /// <remarks>
+  /// If the resource is requested again, the entity is served before all others of the same priority that
+  /// have requested it later.
+  /// </remarks>
   public enum PreemptionPolicy {
     /// <summary>The entity fails and releases all of its resources.</summary>
     Fail,

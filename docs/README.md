@@ -102,7 +102,13 @@ yield return get;
 Pallet pallet = get.Value;
 ```
 
-The policy `Random` requires a random number generator, e.g., `random: new PcgRandom(42)`. A separate instance does not affect the other random numbers of the model. `Store<T>` does not support filters, use a *FilterStore* for this.
+The policy `Random` requires a random number generator, e.g., `random: new PcgRandom(42)`. A separate instance does not affect the other random numbers of the model.
+
+A get may also have a filter. It obtains the first matching item according to the policy of the items, and waits if there is none. In the meantime, gets behind it may be served:
+
+```csharp
+var get = rack.Get(x => x.Weight < 500);
+```
 
 A *Container* contains a continuous amount of some substance. Again, the substance may be stocked in the container and consumed.
 

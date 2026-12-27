@@ -189,6 +189,105 @@ namespace SimSharp.Tests {
       Assert.Equal(0, store.Count);
     }
 
+    [Theory]
+    [MemberData(nameof(Orders))]
+    public void FilterObtainsTheFirstMatchAccordingToTheItemPolicy(QueuePolicy policy, string expected) {
+      var env = new Simulation();
+      var order = expected.Split(',');
+      var store = new Store<string>(env, itemPolicy: policy, random: Random());
+      for (var i = 0; i < names.Length; i++) store.Put(names[i], itemPriority: priorities[i]);
+      var track = new Recorder(env).Track("store", store);
+      // the second and the last would match
+      Assert.Equal(order[1], store.Get(x => x == order[1] || x == order[3]).Value);
+      Assert.Equal(new[] { order[0], order[2], order[3] }, store.StoredItems);
+      Assert.Equal(store.StoredItems, track.GetEntities(StateList.Items, env.NowT).Select(x => x.Label));
+      Assert.True(store.IsAvailable(x => x == order[3]));
+      Assert.False(store.IsAvailable(x => x == order[1]));
+    }
+
+    [Theory]
+    [MemberData(nameof(Orders))]
+    public void FilteredGetsAreServedAccordingToTheGetPolicy(QueuePolicy policy, string expected) {
+      var env = new Simulation();
+      var order = expected.Split(',');
+      var store = new Store<int>(env, getPolicy: policy, random: Random());
+      var gets = names.Select((name, i) => name == order[0] ? store.Get(x => x < 0, priorities[i])
+        : name == order[2] ? store.Get(priorities[i]) : store.Get(x => x > 10, priorities[i])).ToList();
+      StoreGet<int> GetOf(int position) => gets[Array.IndexOf(names, order[position])];
+      store.Put(20);
+      env.Run();
+      Assert.Equal(20, GetOf(1).Value); // the first one does not match and is skipped
+      store.Put(5);
+      env.Run();
+      Assert.Equal(5, GetOf(2).Value); // accepts any item
+      store.Put(6);
+      env.Run();
+      Assert.Equal(1, store.Count); // nobody wants this item
+      GetOf(0).Dispose();
+      store.Put(30);
+      env.Run();
+      Assert.Equal(30, GetOf(3).Value);
+      Assert.Equal(new[] { 6 }, store.StoredItems);
+      Assert.Empty(store.WaitingGets);
+      Assert.False(GetOf(0).IsTriggered);
+    }
+
+    [Fact]
+    public void FilteredGetMakesRoomForWaitingPuts() {
+      var env = new Simulation();
+      var store = new Store<int>(env, 2);
+      store.Put(1); store.Put(2);
+      var put = store.Put(3);
+      var get3 = store.Get(x => x == 3);
+      env.Run();
+      Assert.False(put.IsTriggered || get3.IsTriggered); // items that do not match use up the capacity
+      Assert.Equal(2, store.Get(x => x == 2).Value);
+      env.Run();
+      Assert.Equal(3, get3.Value);
+      Assert.Equal(new[] { 1 }, store.StoredItems);
+      Assert.Equal(1, store.Get(null).Value);
+    }
+
+    [Fact]
+    public void FilteringBehavesLikeTheFilterStore() {
+      string Simulate(Func<Simulation, (Func<int, Event> put, Func<Func<int, bool>, Event> get, Func<int> count)> create, Func<Event, object> value) {
+        var env = new Simulation(randomSeed: 42);
+        var (put, get, count) = create(env);
+        var log = new List<string>();
+        IEnumerable<Event> Producer(int id) {
+          for (var i = 0; i < 50; i++) {
+            yield return env.TimeoutD(env.Rand(UNIF(0, 10)));
+            yield return put(id * 100 + i);
+            log.Add($"put {id * 100 + i} at {env.NowD}");
+          }
+        }
+        IEnumerable<Event> Consumer(int id) {
+          while (true) {
+            // the last consumer accepts any item
+            var g = get(id == 3 ? (Func<int, bool>)null : x => x % 3 == id);
+            yield return g;
+            log.Add($"{id} got {value(g)} at {env.NowD}, {count()} left");
+            yield return env.TimeoutD(env.Rand(UNIF(0, 12)));
+          }
+        }
+        for (var i = 0; i < 3; i++) env.Process(Producer(i));
+        for (var i = 0; i < 4; i++) env.Process(Consumer(i));
+        env.Run();
+        Assert.Equal(300, log.Count);
+        return string.Join("\n", log);
+      }
+
+      var expected = Simulate(env => {
+        var s = new FilterStore(env, 5);
+        return (x => s.Put(x), f => f == null ? s.Get() : s.Get(x => f((int)x)), () => s.Count);
+      }, x => x.Value);
+      var actual = Simulate(env => {
+        var s = new Store<int>(env, 5);
+        return (x => s.Put(x), f => s.Get(f), () => s.Count);
+      }, x => ((StoreGet<int>)x).Value);
+      Assert.Equal(expected, actual);
+    }
+
     [Fact]
     public void EqualItemsAreStoredIndividually() {
       var env = new Simulation();

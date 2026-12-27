@@ -25,6 +25,8 @@ namespace SimSharp {
 
     public int Count { get { return list != null ? list.Count : queue.Count; } }
 
+    public T First { get { return list != null ? list.First.Value.Key : queue.First; } }
+
     public PolicyQueue(QueuePolicy policy, IRandom random) {
       if (policy < QueuePolicy.Fifo || policy > QueuePolicy.Random)
         throw new ArgumentOutOfRangeException(nameof(policy), policy, "The policy is unknown.");
@@ -63,6 +65,24 @@ namespace SimSharp {
       var first = list.First.Value.Key;
       list.RemoveFirst();
       return first;
+    }
+
+    /// <summary>
+    /// Removes the first item that matches.
+    /// </summary>
+    /// <returns>The item, or null if there is none.</returns>
+    public T DequeueFirst(Func<T, bool> match) {
+      if (list == null) {
+        var first = queue.InOrder().FirstOrDefault(match);
+        if (first != null) queue.Remove(first);
+        return first;
+      }
+      for (var node = list.First; node != null; node = node.Next) {
+        if (!match(node.Value.Key)) continue;
+        list.Remove(node);
+        return node.Value.Key;
+      }
+      return null;
     }
 
     public bool TryRemove(T item) {

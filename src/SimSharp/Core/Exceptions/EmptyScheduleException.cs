@@ -9,13 +9,10 @@ using System;
 
 namespace SimSharp {
   /// <summary>
-  /// An exception that is thrown to stop the simulation.
+  /// An exception that is thrown when a step should be performed, but no events are scheduled.
   /// </summary>
-  public class StopSimulationException : Exception {
-    public object Value { get; private set; }
-    
-    public StopSimulationException(object value) {
-      Value = value;
-    }
+  public class EmptyScheduleException : InvalidOperationException {
+    public EmptyScheduleException()
+      : base("There is no event that could be processed, because none are scheduled.") { }
   }
 }

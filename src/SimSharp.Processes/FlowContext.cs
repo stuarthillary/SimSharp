@@ -13,17 +13,26 @@ namespace SimSharp.Processes {
   /// The state of a single entity while it moves through a flow, most notably the attached resources.
   /// </summary>
   public sealed class FlowContext {
-    private sealed class Attachment {
+    private abstract class Attachment {
       public long Id;
       public IObservableResource Resource;
-      public Func<Request> CreateRequest;
-      public Action<Request> Release;
       public PreemptionPolicy Policy;
       public Request Request;
       // Whether the interrupt that tells about the preemption has been handled
       public bool IsLost;
 
       public bool IsPreempted { get { return Request is PreemptiveRequest x && x.IsPreempted; } }
+
+      public abstract void MakeRequest();
+      public abstract void Release();
+    }
+
+    private sealed class Attachment<T> : Attachment {
+      public IResourceAdapter<T> Adapter;
+      public T Entity;
+
+      public override void MakeRequest() => Request = Adapter.Request(Entity);
+      public override void Release() => Adapter.Release(Request);
     }
 
     private readonly List<Attachment> attachments = new List<Attachment>();
@@ -64,6 +73,10 @@ namespace SimSharp.Processes {
     /// Whether, since the current step has started, a resource with <see cref="PreemptionPolicy.Restart"/> was lost.
     /// </summary>
     public bool MustRestart { get; internal set; }
+
+    // The current delay, an entity is only delayed by one step at a time
+    internal SimTime DelayStart;
+    internal SimDuration DelayDuration;
 
     internal FlowContext(Simulation environment, Process process) {
       Environment = environment;
@@ -132,31 +145,35 @@ namespace SimSharp.Processes {
     /// </remarks>
     public IEnumerable<Event> Reattach() {
       while (true) {
-        // All requests are made before waiting for any of them
-        Request pending = null;
-        foreach (var x in attachments) {
-          if (x.IsLost) {
-            x.Release(x.Request);
-            x.Request = x.CreateRequest();
-            x.IsLost = false;
-          }
-          if (pending == null && !x.Request.IsProcessed) pending = x.Request;
-        }
+        var pending = GetPendingRequest();
         if (pending == null) yield break;
         yield return pending;
         if (IsInterrupted && !HandlePreemption()) yield break;
       }
     }
 
-    internal void Attach<T>(IResourceAdapter<T> adapter, T entity, PreemptionPolicy policy) {
-      attachments.Add(new Attachment {
-        Id = ++lastId,
-        Resource = adapter.Resource,
-        CreateRequest = () => adapter.Request(entity),
-        Release = adapter.Release,
-        Policy = policy,
-        Request = adapter.Request(entity)
-      });
+    /// <summary>
+    /// Requests the resources again that were lost, and returns the first request to wait for.
+    /// </summary>
+    internal Request GetPendingRequest() {
+      // All requests are made before waiting for any of them
+      Request pending = null;
+      foreach (var x in attachments) {
+        if (x.IsLost) {
+          x.Release();
+          x.MakeRequest();
+          x.IsLost = false;
+        }
+        if (pending == null && !x.Request.IsProcessed) pending = x.Request;
+      }
+      return pending;
+    }
+
+    internal Request Attach<T>(IResourceAdapter<T> adapter, T entity, PreemptionPolicy policy) {
+      var attachment = new Attachment<T> { Id = ++lastId, Resource = adapter.Resource, Policy = policy, Adapter = adapter, Entity = entity };
+      attachment.MakeRequest();
+      attachments.Add(attachment);
+      return attachment.Request;
     }
 
     internal void Detach(IObservableResource resource) {
@@ -167,7 +184,7 @@ namespace SimSharp.Processes {
       attachments.Remove(attachment);
       // The entity was faster than the interrupt
       if (attachment.IsPreempted && !attachment.IsLost) expectedInterrupts++;
-      attachment.Release(attachment.Request);
+      attachment.Release();
     }
 
     /// <summary>
@@ -183,7 +200,9 @@ namespace SimSharp.Processes {
     internal void DetachAll() => DetachSince(0);
 
     private Attachment Find(IObservableResource resource) {
-      return attachments.FindLast(x => ReferenceEquals(x.Resource, resource));
+      for (var i = attachments.Count - 1; i >= 0; i--)
+        if (ReferenceEquals(attachments[i].Resource, resource)) return attachments[i];
+      return null;
     }
 
     private Attachment FindOrThrow(IObservableResource resource) {

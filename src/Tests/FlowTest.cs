@@ -219,6 +219,26 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void AttachAlsoWaitsForResourcesThatWereLostBefore() {
+      IEnumerable<Event> Wait(int entity, FlowContext context) {
+        yield return env.Timeout(Minutes(10));
+        if (context.HandlePreemption()) Log("lost"); // does not wait for getting it back
+      }
+      var a = new PreemptiveResource(env);
+      var b = new Resource(env);
+      new Flow<int>().Attach(a, whenPreempted: PreemptionPolicy.Resume).Then(Wait).Attach(b)
+        .Do(_ => {
+          Assert.Equal(1, a.InUse);
+          Assert.Equal(1, b.InUse);
+          Log("both");
+        }).Start(env, 0);
+      PreemptAt(a, 2, 6);
+      env.Run();
+      Assert.Equal("2:lost 8:both", LogText);
+      Assert.Equal(0, a.InUse + b.InUse);
+    }
+
+    [Fact]
     public void ResourcesCanBeLostAtTheSameTime() {
       var a = new PreemptiveResource(env);
       var b = new PreemptiveResource(env);

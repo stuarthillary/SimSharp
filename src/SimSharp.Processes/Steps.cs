@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SimSharp.Processes {
   /// <summary>
@@ -21,14 +22,20 @@ namespace SimSharp.Processes {
     /// <param name="duration">Returns the duration for an entity.</param>
     public Delay(Func<T, TimeSpan> duration) { getDuration = Duration.From(duration); }
 
+    internal override bool TryStart(T entity, FlowContext context, out Event wait) {
+      context.DelayStart = context.Environment.NowT;
+      context.DelayDuration = getDuration(entity, context.Environment);
+      wait = context.Environment.Timeout(context.DelayDuration);
+      return true;
+    }
+
+    // This is only necessary after the first interrupt
     protected override IEnumerable<Event> Run(T entity, FlowContext context) {
       var env = context.Environment;
-      var duration = getDuration(entity, env);
+      var start = context.DelayStart;
+      var duration = context.DelayDuration;
       var remaining = duration;
-      while (true) {
-        var start = env.NowT;
-        yield return env.Timeout(remaining);
-        if (!context.IsInterrupted) yield break;
+      while (context.IsInterrupted) {
         var elapsed = env.NowT - start;
         if (!context.HandlePreemption()) yield break;
         foreach (var @event in context.Reattach()) yield return @event;
@@ -38,6 +45,8 @@ namespace SimSharp.Processes {
           context.MustRestart = false;
         } else remaining -= elapsed;
         if (remaining <= SimDuration.Zero) yield break;
+        start = env.NowT;
+        yield return env.Timeout(remaining);
       }
     }
   }
@@ -57,8 +66,14 @@ namespace SimSharp.Processes {
       this.whenPreempted = whenPreempted;
     }
 
+    internal override bool TryStart(T entity, FlowContext context, out Event wait) {
+      var request = context.Attach(adapter, entity, whenPreempted);
+      wait = context.GetPendingRequest();
+      return wait == null || wait == request;
+    }
+
     protected override IEnumerable<Event> Run(T entity, FlowContext context) {
-      context.Attach(adapter, entity, whenPreempted);
+      if (context.IsInterrupted && !context.HandlePreemption()) return Enumerable.Empty<Event>();
       return context.Reattach();
     }
   }
@@ -73,10 +88,32 @@ namespace SimSharp.Processes {
       this.resource = resource ?? throw new ArgumentNullException(nameof(resource));
     }
 
-    protected override IEnumerable<Event> Run(T entity, FlowContext context) {
+    internal override bool TryStart(T entity, FlowContext context, out Event wait) {
       context.Detach(resource);
-      yield break;
+      wait = null;
+      return true;
     }
+
+    protected override IEnumerable<Event> Run(T entity, FlowContext context) => Enumerable.Empty<Event>();
+  }
+
+  /// <summary>
+  /// Calls a method that does not take any time.
+  /// </summary>
+  public sealed class ActionStep<T> : Step<T> {
+    private readonly Action<T, FlowContext> action;
+
+    public ActionStep(Action<T, FlowContext> action) {
+      this.action = action ?? throw new ArgumentNullException(nameof(action));
+    }
+
+    internal override bool TryStart(T entity, FlowContext context, out Event wait) {
+      action(entity, context);
+      wait = null;
+      return true;
+    }
+
+    protected override IEnumerable<Event> Run(T entity, FlowContext context) => Enumerable.Empty<Event>();
   }
 
   /// <summary>

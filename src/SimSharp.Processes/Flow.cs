@@ -44,14 +44,7 @@ namespace SimSharp.Processes {
       return Do((entity, _) => action(entity));
     }
     /// <inheritdoc cref="Do(Action{T})"/>
-    public Flow<T> Do(Action<T, FlowContext> action) {
-      if (action == null) throw new ArgumentNullException(nameof(action));
-      IEnumerable<Event> Run(T entity, FlowContext context) {
-        action(entity, context);
-        yield break;
-      }
-      return Then(Run);
-    }
+    public Flow<T> Do(Action<T, FlowContext> action) => Then(new ActionStep<T>(action));
 
     /// <summary>Delays entities for some time.</summary>
     public Flow<T> Delay(TimeSpan duration) => Then(new Delay<T>(duration));
@@ -178,17 +171,19 @@ namespace SimSharp.Processes {
     private IEnumerable<Event> Pass(Simulation env, T entity) {
       var context = new FlowContext(env, env.ActiveProcess);
       try {
-        foreach (var @event in Execute(entity, context)) yield return @event;
+        // The same as Execute(entity, context), but with one iterator less for every entity
+        try {
+          Enter(entity, context);
+          foreach (var @event in Execute(steps, entity, context)) yield return @event;
+        } finally {
+          Uncount();
+        }
+        Exit(entity, context, context.StartTime);
       } finally {
         context.DetachAll();
       }
     }
 
-    protected override IEnumerable<Event> Run(T entity, FlowContext context) {
-      foreach (var step in steps) {
-        foreach (var @event in step.Execute(entity, context)) yield return @event;
-        if (context.IsStopped) yield break;
-      }
-    }
+    protected override IEnumerable<Event> Run(T entity, FlowContext context) => Execute(steps, entity, context);
   }
 }

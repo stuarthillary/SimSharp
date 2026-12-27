@@ -143,7 +143,7 @@ var flow = new Flow<Order>()
 flow.Create(env, OrderArrival, () => new Order());
 ```
 
-`Create` lets new entities arrive, while `Start` lets a single entity enter the flow and returns its process. Each entity is a process of its own and the `Subject` of that process. The number of events is the same as for a handwritten process, but moving through the steps has some overhead: an M/M/1 model takes about 1.7 times as long and allocates about 1.7 times the memory.
+`Create` lets new entities arrive, while `Start` lets a single entity enter the flow and returns its process. Each entity is a process of its own and the `Subject` of that process. The number of events is the same as for a handwritten process, but moving through the steps has some overhead: an M/M/1 model takes about 1.2 times as long and allocates about 1.2 times the memory.
 
 `Attach` can be used with `Resource`, `PriorityResource`, `PreemptiveResource` and `ResourcePool`. Priorities and filters may depend on the entity. Resources that are still attached when an entity has completed the last step, leaves, or fails, are released automatically.
 

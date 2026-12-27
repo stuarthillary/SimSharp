@@ -6,6 +6,7 @@ The documentation covers the following aspects:
 * [Modeling](#modeling)
   + [Processes](#processes)
   + [Resources](#resources)
+  + [Flows](#flows)
   + [Samples](#samples)
   + [Environments](#environments)
   + [Simulation Time](#simulation-time)
@@ -128,6 +129,56 @@ For stores and containers, disposing a completed put or get has no effect. Use `
 A request to a resource is released when it is disposed. It may also be released earlier within the `using` block, because releasing a request again has no effect. Releasing it to a different resource than it was requested from throws an `InvalidOperationException`.
 
 In any case, it is simple to extend the standard resources given that the code is open source. The classes are of moderate complexity, e.g. the *Resource* class is described in about 200 lines of code.
+
+### Flows
+
+Many models describe entities, e.g., orders or patients, that move through a sequence of steps. The project `SimSharp.Processes` contains such steps, so that they do not have to be written as a process. It is a prototype, which is not part of the nuget package yet, and its API may change.
+
+```csharp
+var flow = new Flow<Order>()
+  .Attach(server)          // wait for the resource and keep it
+  .Delay(ProcessingTime)
+  .Do(order => order.IsDone = true)
+  .Detach(server);         // release the resource
+flow.Create(env, OrderArrival, () => new Order());
+```
+
+`Create` lets new entities arrive, while `Start` lets a single entity enter the flow and returns its process. Each entity is a process of its own and the `Subject` of that process. The number of events is the same as for a handwritten process, but moving through the steps has some overhead: an M/M/1 model takes about 1.7 times as long and allocates about 1.7 times the memory.
+
+`Attach` can be used with `Resource`, `PriorityResource`, `PreemptiveResource` and `ResourcePool`. Priorities and filters may depend on the entity. Resources that are still attached when an entity has completed the last step, or when it fails, are released automatically.
+
+An entity that is interrupted fails, unless the reason is that it has lost a *PreemptiveResource* for which another policy was chosen:
+
+| Policy | After losing the resource, the entity |
+| --- | --- |
+| `Fail` (default) | fails and releases all of its resources |
+| `Resume` | requests the resource again and continues with the remaining delay |
+| `Restart` | requests the resource again and repeats the whole delay |
+
+```csharp
+flow.Attach(technician, priority: x => x.IsUrgent ? 0 : 1, preempt: true, whenPreempted: PreemptionPolicy.Resume);
+```
+
+Other resources are kept while waiting for the lost one. As with handwritten processes, this may lead to a deadlock when entities wait for each other.
+
+Every step has the events `Entered`, `Exited`, and `Failed` and the monitors `WIP` and `LeadTime`. A flow is a step as well, so flows can be nested in order to observe a part of them. To access a step, create it and add it with `Then`:
+
+```csharp
+var service = new Delay<Order>(ProcessingTime) { WIP = new TimeSeriesMonitor(env, name: "In service") };
+flow.Then(service);
+```
+
+Everything else can be described by a method that yields events. It is part of the entity's process:
+
+```csharp
+IEnumerable<Event> Refuel(Truck truck, FlowContext context) {
+  yield return fuelTank.Get(truck.MissingFuel);
+  yield return env.Timeout(truck.RefuelTime);
+}
+flow.Then(Refuel);
+```
+
+If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts. The next event that is yielded after handling an interrupt must not have been processed already, otherwise the same interrupt is delivered again.
 
 ### Environments
 
@@ -299,6 +350,13 @@ This model describes a simple producer-consumer situation. It shows how processe
 * Acquiring and releasing a resource in separate processes
 
 These model describe a two-step production. The first step may be blocked by the second. The models should show how one process may obtain a resource, but another processes releases that resource.
+
+##### [RepairShopFlow](../src/Samples/RepairShopFlow.cs)
+
+* Usage of a flow instead of handwritten processes
+* Preemption of resources that are attached to an entity
+
+In this model devices are repaired by technicians and occupy a workbench in the meantime. Urgent repairs interrupt others, which are continued later.
 
 ##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 

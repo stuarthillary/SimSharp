@@ -59,6 +59,8 @@ namespace SimSharp.Samples {
       Console.WriteLine();
       new MM1Queueing().Simulate();
       Console.WriteLine();
+      new RepairShopFlow().Simulate();
+      Console.WriteLine();
       new PseudoRealtimeSample().Simulate();
     }
   }

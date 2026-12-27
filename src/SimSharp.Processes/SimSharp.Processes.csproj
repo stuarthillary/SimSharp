@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <SignAssembly>True</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\SimSharp\SimSharp.snk</AssemblyOriginatorKeyFile>
+    <Version>0.1.0</Version>
+    <Product>Sim# (Processes)</Product>
+    <Description>Reusable steps for modeling the flow of entities through Sim# models.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- This is a prototype, it is not published yet -->
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);1573;1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SimSharp\SimSharp.csproj" />
+  </ItemGroup>
+
+</Project>

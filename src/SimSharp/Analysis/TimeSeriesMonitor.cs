@@ -360,7 +360,7 @@ namespace SimSharp {
           var kvp = iter.Current;
           var moreData = true;
           for (var bin = 0; bin <= maxBins; bin++) {
-            var next = (histMin ?? Min) + bin * (binWidth ?? (Max - Min) / 20.0);
+            var next = (histMin ?? Min) + bin * (binWidth ?? (Max - Min) / maxBins);
             var dur = 0.0;
             var prob = 0.0;
             while (moreData && (kvp.Level <= next || bin == maxBins)) {

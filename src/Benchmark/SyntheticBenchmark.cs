@@ -33,9 +33,10 @@ namespace SimSharp.Benchmarks {
       Console.WriteLine();
       var frqMod = CPU_FRQ / (double)Stopwatch.Frequency;
 
-      var sumTime = 0.0;
-      var sumPerf = 0.0;
+      double sumTime, sumPerf;
       foreach (var n in new[] { 1, 10, 100, 1000, 10000 }) {
+        sumTime = 0.0;
+        sumPerf = 0.0;
         for (var r = 0; r < repetitions; r++) {
           env = new Simulation();
           var clk = new Timer((int)(time * 1000));
@@ -84,7 +85,6 @@ namespace SimSharp.Benchmarks {
       Console.WriteLine("Benchmark 3: {0,20:0,0} clock cycles ({1,10:0,0} entities / s)", frqMod * sumTime / sumPerf, Stopwatch.Frequency * sumPerf / sumTime);
       Console.WriteLine();
       Console.WriteLine("== Finished Benchmark ==");
-      Console.ReadLine();
 
       return 0;
     }

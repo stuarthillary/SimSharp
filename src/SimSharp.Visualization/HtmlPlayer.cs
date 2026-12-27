@@ -18,7 +18,7 @@ namespace SimSharp.Visualization {
   internal static class HtmlPlayer {
     private const string Placeholder = "/*RECORDING*/";
 
-    public static void Write(TextWriter writer, Recorder recorder, string title, Scene scene) {
+    public static void Write(TextWriter writer, Recorder recorder, string title, Scene scene, Dashboard dashboard) {
       string template;
       using (var stream = typeof(HtmlPlayer).Assembly.GetManifestResourceStream("SimSharp.Visualization.Player.html"))
       using (var reader = new StreamReader(stream))
@@ -26,11 +26,11 @@ namespace SimSharp.Visualization {
 
       var position = template.IndexOf(Placeholder, StringComparison.Ordinal);
       writer.Write(template.Substring(0, position));
-      WriteRecording(writer, recorder, title, scene);
+      WriteRecording(writer, recorder, title, scene, dashboard);
       writer.Write(template.Substring(position + Placeholder.Length));
     }
 
-    private static void WriteRecording(TextWriter w, Recorder recorder, string title, Scene scene) {
+    private static void WriteRecording(TextWriter w, Recorder recorder, string title, Scene scene, Dashboard dashboard) {
       var env = recorder.Environment;
       var stepsPerSecond = env.ToDouble(TimeSpan.FromSeconds(1));
       string Seconds(SimTime time) => Number(env.ToDouble(time - SimTime.Zero) / stepsPerSecond);
@@ -57,11 +57,16 @@ namespace SimSharp.Visualization {
       WriteString(w, title ?? string.Empty);
       w.Write(",\"startDate\":");
       WriteString(w, env.StartDate.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture));
+      w.Write(",\"start\":" + Seconds(recorder.StartTime));
       w.Write(",\"end\":" + Seconds(env.NowT));
 
       if (scene != null) {
         w.Write(",\"scene\":");
         scene.Write(w, recorder.Tracks);
+      }
+      if (dashboard != null) {
+        w.Write(",\"dashboard\":");
+        dashboard.Write(w, recorder.Tracks);
       }
 
       // entities are only written once, the stays refer to their ids

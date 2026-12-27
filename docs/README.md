@@ -404,6 +404,23 @@ scene.Draw(isBroken, value => Shape.Rectangle(100, 40, value ? "tomato" : "mediu
 
 Most of the [samples](../src/Samples) have a scene. Run them with `--replay <folder>` to create their replays. Those that simulate a long time only record the beginning.
 
+#### Charts and Tables
+
+A `Dashboard` adds charts and statistics to the replay. They follow the current time of the replay, and a click in a chart jumps to that time:
+
+```c#
+var queue = recorder.Track("Queue length", counter.QueueLength); // a TimeSeriesMonitor
+var waiting = recorder.Track("Waiting time", counter.WaitingTime); // a SampleMonitor
+
+var dashboard = new Dashboard()
+  .Line("Waiting customers", queue)
+  .Line("Waiting time in minutes", waiting)
+  .Table("Statistics", queue, waiting);
+recorder.SaveHtml("replay.html", "Bank", scene, dashboard);
+```
+
+Any track with numbers can be used, a monitor is not necessary. For a resource it is the usage, for a container the level, and for a store the number of items. The statistics are calculated from the recording. They are the same as those of the monitors if the whole time is recorded, except that minimum and maximum do not include values that were replaced at the same time. The dashboard is optional, as is the scene. The samples [BankRenege](../src/Samples/BankRenege.cs), [GasStationRefueling](../src/Samples/GasStationRefueling.cs), and [KanbanControl](../src/Samples/KanbanControl.cs) have one.
+
 #### Observing the State
 
 The recorder uses the state that is described by the interface `IObservableState`. Its event `Changed` tells what joined or left a list, e.g., the waiting requests. The interfaces `IObservableResource` and `IObservableStore` also provide the current lists, e.g., `WaitingRequests`. You can use these for a different visualization. In contrast to `WhenChange()`, the event `Changed` is a normal .NET event that does not add events to the simulation. The event `Simulation.ClockAdvancing` is raised before the time changes. If you derive from a resource and change its lists on your own, you have to call `OnChanged`.

@@ -23,6 +23,7 @@ namespace SimSharp.Visualization {
 
     internal abstract string KindName { get; }
     internal virtual Series Values { get { return null; } }
+    internal virtual bool IsNumeric { get { return true; } }
   }
 
   /// <summary>
@@ -35,6 +36,44 @@ namespace SimSharp.Visualization {
 
     internal override string KindName { get { return "Value"; } }
     internal override Series Values { get { return Series; } }
+    internal override bool IsNumeric {
+      get {
+        var type = Nullable.GetUnderlyingType(typeof(T)) ?? typeof(T);
+        var code = Type.GetTypeCode(type);
+        return !type.IsEnum && code >= TypeCode.SByte && code <= TypeCode.Decimal;
+      }
+    }
+  }
+
+  /// <summary>
+  /// The recording of the samples of a monitor, e.g., waiting times.
+  /// </summary>
+  /// <remarks>
+  /// In contrast to a <see cref="ValueTrack{T}"/>, equal samples and those at the same time are all kept.
+  /// </remarks>
+  public sealed class SampleTrack : Track {
+    private sealed class SampleSeries : Series {
+      public readonly List<KeyValuePair<SimTime, double>> Samples = new List<KeyValuePair<SimTime, double>>();
+      internal override IEnumerable<KeyValuePair<SimTime, object>> GetPoints() {
+        return Samples.Select(x => new KeyValuePair<SimTime, object>(x.Key, x.Value));
+      }
+    }
+
+    private readonly SampleSeries series = new SampleSeries();
+
+    /// <summary>
+    /// The samples and the times at which they were added, in chronological order.
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<SimTime, double>> Samples { get { return series.Samples; } }
+
+    internal SampleTrack(string name) : base(name) { }
+
+    internal void Add(SimTime time, double value) {
+      series.Samples.Add(new KeyValuePair<SimTime, double>(time, value));
+    }
+
+    internal override string KindName { get { return "Samples"; } }
+    internal override Series Values { get { return series; } }
   }
 
   /// <summary>

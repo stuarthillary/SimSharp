@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using SimSharp.Visualization;
 using static SimSharp.Distributions;
 
@@ -62,7 +63,8 @@ namespace SimSharp.Samples {
         // before the stock runs out for the first time (with the default seed).
         env.Timeout(TimeSpan.FromHours(202)).AddCallback(_ => {
           var recorder = new Recorder(env);
-          recorder.SaveHtmlAfter(env, TimeSpan.FromHours(10), replayFile, "Kanban control", CreateScene(recorder));
+          var (scene, dashboard) = CreateReplay(recorder);
+          recorder.SaveHtmlAfter(env, TimeSpan.FromHours(10), replayFile, "Kanban control", scene, dashboard);
         });
       }
       env.Run(TimeSpan.FromDays(180));
@@ -71,7 +73,7 @@ namespace SimSharp.Samples {
       Console.WriteLine(stockStat.Summarize(binWidth: 1));
     }
 
-    private Scene CreateScene(Recorder recorder) {
+    private (Scene, Dashboard) CreateReplay(Recorder recorder) {
       var orders = recorder.Track("Kanbans", kanban);
       var production = recorder.Track("Production", server);
       var stock = recorder.Track("Stock", () => kanban.Remaining);
@@ -87,10 +89,16 @@ namespace SimSharp.Samples {
         var position = i;
         scene.Draw(stock, value => Shape.Rectangle(30, 30, value > position ? "steelblue" : "none", showLabel: false), 55 + 38 * i, 190);
       }
-      return scene
-        .Text(40, 250, "Orders that wait for stock")
+      scene.Text(40, 250, "Orders that wait for stock")
         .Entities(orders, StateList.Waiting, 55, 280, dx: 36, shape: card, max: 14)
         .Value(completed, 600, 285, "Completed: ");
+
+      var waiting = recorder.Track("Waiting orders", () => kanban.WaitingRequests.Count());
+      var dashboard = new Dashboard()
+        .Line("Kanbans in stock", stock)
+        .Line("Orders that wait for stock", waiting)
+        .Table("Statistics", stock, waiting, production);
+      return (scene, dashboard);
     }
   }
 }

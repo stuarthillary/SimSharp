@@ -69,22 +69,22 @@ namespace SimSharp.Samples {
 
       // The processes above do not know about the replay
       var recorder = replayFile != null ? new Recorder(env) : null;
-      var scene = recorder != null ? CreateScene(recorder, counter) : null;
+      var (scene, dashboard) = recorder != null ? CreateReplay(recorder, counter) : default;
 
       env.Run();
-      recorder?.SaveHtml(replayFile, "Bank renege", scene);
+      recorder?.SaveHtml(replayFile, "Bank renege", scene, dashboard);
       env.Log(counter.BreakOffTime.Summarize());
       env.Log(counter.Utilization.Summarize());
       env.Log(counter.WaitingTime.Summarize());
       env.Log(counter.QueueLength.Summarize());
     }
 
-    private Scene CreateScene(Recorder recorder, Resource counter) {
+    private (Scene, Dashboard) CreateReplay(Recorder recorder, Resource counter) {
       var track = recorder.Track("Counter", counter);
       var served = recorder.Track("Served", () => ((SampleMonitor)counter.WaitingTime).Count);
       var reneged = recorder.Track("Gave up", () => ((SampleMonitor)counter.BreakOffTime).Count);
       var customer = Shape.Symbol("\U0001F9CD", 44);
-      return new Scene(640, 240)
+      var scene = new Scene(640, 240)
         .Text(40, 40, "Waiting")
         .Entities(track, StateList.Waiting, 340, 110, dx: -80, shape: customer, max: 4)
         .Text(430, 40, "Counter")
@@ -92,6 +92,16 @@ namespace SimSharp.Samples {
         .Entities(track, StateList.Active, 460, 110, shape: customer)
         .Value(served, 430, 210, "Reached the counter: ")
         .Value(reneged, 40, 210, "Gave up: ");
+
+      var queue = recorder.Track("Queue length", counter.QueueLength);
+      var waiting = recorder.Track("Waited for the counter", counter.WaitingTime);
+      var breakOff = recorder.Track("Waited and gave up", counter.BreakOffTime);
+      var utilization = recorder.Track("Utilization", counter.Utilization);
+      var dashboard = new Dashboard()
+        .Line("Waiting customers", queue)
+        .Line("Waiting time in minutes", waiting, breakOff)
+        .Table("Statistics", queue, waiting, breakOff, utilization);
+      return (scene, dashboard);
     }
   }
 }

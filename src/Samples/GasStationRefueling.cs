@@ -124,23 +124,23 @@ namespace SimSharp.Samples {
 
       // Observe the resources, the processes do not need to know about this
       var recorder = replayFile != null ? new Recorder(env) : null;
-      var scene = recorder != null ? CreateScene(recorder, gasStation, fuelPump) : null;
+      var (scene, dashboard) = recorder != null ? CreateReplay(recorder, gasStation, fuelPump) : default;
 
       // Execute!
       env.Run(SimTime);
-      recorder?.SaveHtml(replayFile, "Gas station refueling", scene);
+      recorder?.SaveHtml(replayFile, "Gas station refueling", scene, dashboard);
       env.Log(gasStation.QueueLength.Summarize());
       env.Log(gasStation.WaitingTime.Summarize());
       env.Log(gasStation.Utilization.Summarize());
       env.Log(fuelPump.Fillrate.Summarize());
     }
 
-    private Scene CreateScene(Recorder recorder, Resource gasStation, Container fuelPump) {
+    private (Scene, Dashboard) CreateReplay(Recorder recorder, Resource gasStation, Container fuelPump) {
       var pumps = recorder.Track("Pumps", gasStation);
       var tank = recorder.Track("Fuel tank", fuelPump);
       var car = Shape.Symbol("\U0001F697", 40);
       var pump = Shape.Symbol("\u26FD", 32);
-      return new Scene(600, 260)
+      var scene = new Scene(600, 260)
         .Text(40, 40, "Waiting")
         .Entities(pumps, StateList.Waiting, 200, 100, dx: -60, shape: car, max: 3)
         .Text(300, 40, "Pumps")
@@ -149,6 +149,15 @@ namespace SimSharp.Samples {
         .Text(480, 40, "Tank")
         .Level(tank, 480, 60, 60, 150)
         .Value(tank, 480, 235, suffix: " liters");
+
+      var dashboard = new Dashboard()
+        .Line("Fuel in the tank in liters", tank)
+        .Table("Statistics", tank,
+          recorder.Track("Tank fill rate", fuelPump.Fillrate),
+          recorder.Track("Station utilization", gasStation.Utilization),
+          recorder.Track("Waiting cars", gasStation.QueueLength),
+          recorder.Track("Waiting time in seconds", gasStation.WaitingTime));
+      return (scene, dashboard);
     }
   }
 }

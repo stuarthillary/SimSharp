@@ -148,6 +148,16 @@ namespace SimSharp {
       return Summarize();
     }
 
+    // Finds the first bin whose upper bound min + bin * interval is not exceeded. The last bin is unbounded.
+    private static int GetBin(double value, double min, double interval, int maxBins) {
+      if (value <= min) return 0;
+      var bin = (int)Math.Min(Math.Ceiling((value - min) / interval), maxBins);
+      // the quotient may be rounded up when the value is equal to the bound of the previous bin, or down
+      if (value <= min + (bin - 1) * interval) return bin - 1;
+      if (bin < maxBins && value > min + bin * interval) return bin + 1;
+      return bin;
+    }
+
     /// <summary>
     /// Provides a summary of the statistics in a certain format.
     /// If the monitor is configured to collect data, it may also print a histogram.
@@ -201,7 +211,7 @@ namespace SimSharp {
       if (Collect && withHistogram) {
         var min = histMin ?? Min;
         var interval = binWidth ?? (Max - Min) / maxBins;
-        var histData = samples.GroupBy(x => x <= min ? 0 : (int)Math.Floor(Math.Min((x - min + interval) / interval, maxBins)))
+        var histData = samples.GroupBy(x => GetBin(x, min, interval, maxBins))
                            .Select(x => new { Key = x.Key, Value = x.Count() })
                            .OrderBy(x => x.Key);
         sb.AppendLine();

@@ -371,5 +371,35 @@ namespace SimSharp.Tests {
       }
       Assert.Equal(new[] { new[] { 0.0, 1 }, new[] { 2.0, 2 }, new[] { 4.0, 2 } }, Histogram(series.Summarize(maxBins: 10, binWidth: 2)));
     }
+
+    [Theory]
+    [InlineData(1, 100, 20, null)]
+    [InlineData(1, 100, 5, null)]
+    [InlineData(1, 10, 10, 2.0)]
+    [InlineData(0.1, 20, 20, 0.1)] // the bounds cannot be represented exactly
+    [InlineData(0.7, 90, 30, 2.1)]
+    public void TestSampleHistogramIncludesUpperBounds(double step, int steps, int maxBins, double? binWidth) {
+      var env = new Simulation();
+      var series = new TimeSeriesMonitor(env, collect: true);
+      var samples = new SampleMonitor(collect: true);
+      for (var i = 0; i <= steps; i++) {
+        series.UpdateTo(i * step);
+        samples.Add(i * step);
+        env.RunD(1);
+      }
+      // each level lasts for 1, i.e., the durations are equal to the counts
+      var histogram = Histogram(samples.Summarize(maxBins: maxBins, binWidth: binWidth));
+      Assert.Equal(Histogram(series.Summarize(maxBins: maxBins, binWidth: binWidth)), histogram);
+      Assert.Equal(steps + 1, histogram.Sum(x => x[1]));
+      Assert.All(histogram.Skip(1), x => Assert.Equal(histogram[1][1], x[1])); // all bins have the same number of values
+    }
+
+    [Fact]
+    public void TestSampleHistogramLastBinIsUnbounded() {
+      var samples = new SampleMonitor(collect: true);
+      foreach (var x in new double[] { 0, 1, 2, 3, 100 }) samples.Add(x);
+      var rows = samples.Summarize(maxBins: 2, binWidth: 1).Split(new[] { System.Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries);
+      Assert.Equal(new[] { "inf", "3" }, rows.Last().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Take(2));
+    }
   }
 }

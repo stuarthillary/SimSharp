@@ -4,6 +4,8 @@
     <!-- .NET Framework runs the tests against the netstandard2.0 build of the library -->
     <TargetFrameworks>$(AppTargetFramework)</TargetFrameworks>
     <TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">$(TargetFrameworks);net48</TargetFrameworks>
+    <!-- Generated properties require C# 14, which is not the default for .NET Framework -->
+    <LangVersion>14.0</LangVersion>
     <Version>3.4</Version>
     <Product>Sim# (Tests)</Product>
     <RootNamespace>SimSharp.Tests</RootNamespace>
@@ -16,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio">

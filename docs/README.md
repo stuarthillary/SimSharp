@@ -361,6 +361,19 @@ recorder.Describe<Car>(x => x.FuelLevel, "Fuel"); // before the first call of Tr
 
 These properties are also read whenever the clock is about to advance, which is slow if thousands of entities are displayed. In that case, implement `INotifyPropertyChanged` and use `DescribeObservable` instead of `Describe`. The properties are then only read after the object has raised `PropertyChanged`. Changes that are not announced will be missing.
 
+The [CommunityToolkit.Mvvm](https://www.nuget.org/packages/CommunityToolkit.Mvvm) package can generate the code that raises the event. It does not depend on a user interface and is not required by Sim#:
+
+```c#
+public partial class Car : ObservableObject {
+  [ObservableProperty]
+  public partial double FuelLevel { get; set; }
+}
+
+recorder.DescribeObservable<Car>(x => x.FuelLevel, "Fuel");
+```
+
+This requires C# 14, which is the default for .NET 10. For older targets, set `LangVersion` in the project file.
+
 #### Animation
 
 By default, the replay lists the contents of the tracks. A `Scene` describes a drawing in which they are displayed. The model does not need to know about it:

@@ -25,7 +25,14 @@ namespace SimSharp {
       }
     }
 
-    internal StoreGet(Simulation environment, Action<Event> callback, Action<Event> disposeCallback)
-      : base(environment, callback, disposeCallback) { }
+    /// <summary>
+    /// The condition that the item has to fulfill, or null if any item is accepted.
+    /// </summary>
+    public Func<T, bool> Filter { get; }
+
+    internal StoreGet(Simulation environment, Action<Event> callback, Action<Event> disposeCallback, Func<T, bool> filter)
+      : base(environment, callback, disposeCallback) {
+      Filter = filter;
+    }
   }
 }

@@ -15,9 +15,12 @@ namespace SimSharp {
   ///
   /// The order in which items are removed, and in which waiting gets and puts are processed,
   /// can be chosen individually. All of them default to FIFO order as in <see cref="Store"/>.
+  ///
+  /// A get may have a filter, it then obtains the first item that matches as in <see cref="FilterStore"/>.
   /// </summary>
   /// <remarks>
-  /// Only the first get and the first put, according to their policy, are considered at any time.
+  /// A get whose filter does not match any item is skipped, so that those behind it may be served.
+  /// For the puts, only the first one according to the policy is considered at any time.
   /// </remarks>
   /// <typeparam name="T">The type of the items.</typeparam>
   public class Store<T> : IObservableStore {
@@ -156,12 +159,35 @@ namespace SimSharp {
     /// <param name="priority">The priority with which a waiting get is processed (smaller value = higher priority).
     /// It is ignored unless <see cref="GetPolicy"/> is <see cref="QueuePolicy.Priority"/>.</param>
     public virtual StoreGet<T> Get(double priority = 1) {
+      return Get(null, priority);
+    }
+
+    /// <summary>
+    /// Removes the first item that matches the filter, according to <see cref="ItemPolicy"/>, as soon as there is one.
+    /// </summary>
+    /// <remarks>
+    /// The filter may be called many times for the same item. It should only depend on the item and must not
+    /// interact with the simulation. The effort increases with the number of items in the store.
+    ///
+    /// Items that do not match any get remain in the store and use up its capacity.
+    /// </remarks>
+    /// <param name="filter">The condition that the item has to fulfill, or null to accept any item.</param>
+    /// <param name="priority">The priority with which a waiting get is processed (smaller value = higher priority).
+    /// It is ignored unless <see cref="GetPolicy"/> is <see cref="QueuePolicy.Priority"/>.</param>
+    public virtual StoreGet<T> Get(Func<T, bool> filter, double priority = 1) {
       EnsureIsNumber(priority, nameof(priority));
-      var get = new StoreGet<T>(Environment, TriggerPut, CancelGet);
+      var get = new StoreGet<T>(Environment, TriggerPut, CancelGet, filter);
       var rank = getQueue.Enqueue(get, priority);
       OnChanged(StateChange.Join(StateList.Waiting, get, priority: rank));
       TriggerGet();
       return get;
+    }
+
+    /// <summary>
+    /// Whether there is an item in the store that matches the filter.
+    /// </summary>
+    public virtual bool IsAvailable(Func<T, bool> filter) {
+      return StoredItems.Any(filter);
     }
 
     private static void EnsureIsNumber(double priority, string name) {
@@ -245,19 +271,34 @@ namespace SimSharp {
     }
 
     private void TriggerGet(Event @event = null) {
-      while (getQueue.Count > 0 && items.Count > 0) {
-        var get = getQueue.Dequeue();
-        var entry = items.Dequeue();
-        GetWaitingTime?.Add(Environment.ToDouble(Environment.NowT - get.TimeT));
-        LeadTime?.Add(Environment.ToDouble(Environment.NowT - entry.AdmissionTime));
-        get.Succeed(entry.Item);
-        OnChanged(StateChange.Leave(StateList.Items, entry.Item, entry.Id));
-        OnChanged(StateChange.Leave(StateList.Waiting, get));
-        TriggerWhenEmpty();
-        TriggerAll(whenChangeQueue);
+      // without a filter, it is not necessary to search
+      while (getQueue.Count > 0 && items.Count > 0 && getQueue.First.Filter == null)
+        DoGet(getQueue.Dequeue(), items.Dequeue());
+
+      if (getQueue.Count > 0 && items.Count > 0) {
+        foreach (var get in getQueue.InOrder().ToList()) {
+          var entry = get.Filter == null ? items.Dequeue() : items.DequeueFirst(x => get.Filter((T)x.Item));
+          if (entry == null) continue;
+          getQueue.TryRemove(get);
+          DoGet(get, entry);
+          if (items.Count == 0) break;
+        }
       }
       UpdateMonitors();
       GetQueueLength?.UpdateTo(getQueue.Count);
+    }
+
+    /// <summary>
+    /// Hands over an item. Both have already been removed from their queue.
+    /// </summary>
+    private void DoGet(StoreGet<T> get, Entry entry) {
+      GetWaitingTime?.Add(Environment.ToDouble(Environment.NowT - get.TimeT));
+      LeadTime?.Add(Environment.ToDouble(Environment.NowT - entry.AdmissionTime));
+      get.Succeed(entry.Item);
+      OnChanged(StateChange.Leave(StateList.Items, entry.Item, entry.Id));
+      OnChanged(StateChange.Leave(StateList.Waiting, get));
+      TriggerWhenEmpty();
+      TriggerAll(whenChangeQueue);
     }
 
     private void UpdateMonitors() {

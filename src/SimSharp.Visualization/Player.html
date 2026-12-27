@@ -189,7 +189,12 @@ for (const track of stateTracks) {
   track.isContainer = track.kind === 'Container';
   track.bounded = track.capacity !== null && track.capacity < (track.isContainer ? 1e300 : 2147483647);
   track.hasSlots = track.isResource && track.bounded && track.capacity <= MAX_SLOTS;
-  if (track.hasSlots) track.state.Active.assignSlots();
+  if (!track.hasSlots) continue;
+  const { Active, Items } = track.state;
+  // every resource of a pool has its own slot
+  const resources = [...new Set([...Items.joins.map(x => x.id), ...Active.joins.map(x => x.item)])].sort((a, b) => a - b);
+  if (track.isPool && resources.length === track.capacity) for (const stay of Active.joins) stay.slot = resources.indexOf(stay.item);
+  else Active.assignSlots();
 }
 function levelAt(track, t) {
   return track.isContainer ? valueAt(track.values, t) ?? 0 : (track.isResource ? track.state.Active : track.state.Items).current.size;
@@ -254,6 +259,15 @@ function positionAt(movement, t) {
   const [x0, y0, x1, y1, from, to] = movement, part = t >= to ? 1 : t <= from ? 0 : (t - from) / (to - from);
   return [x0 + (x1 - x0) * part, y0 + (y1 - y0) * part];
 }
+// The label has to be readable on a color that was chosen for only one of the light and dark themes
+const canvas = document.createElement('canvas').getContext('2d');
+function labelColor(color) {
+  const unknown = canvas.fillStyle = '#010203';
+  canvas.fillStyle = color;
+  if (canvas.fillStyle === unknown || !canvas.fillStyle.startsWith('#')) return '';
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(canvas.fillStyle.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 130 ? '#1c2126' : '#fff';
+}
 function drawShape(shape, color, label) {
   const g = svg('g'), w = shape.width, h = shape.height, fill = shape.color ?? color, text = svg('text', { class: 'label' }, label);
   if (shape.kind === 'rect') g.append(svg('rect', { class: 'shape', x: -w / 2, y: -h / 2, width: w, height: h, rx: Math.min(4, h / 4), fill }));
@@ -265,6 +279,7 @@ function drawShape(shape, color, label) {
     g.append(symbol);
   }
   if (shape.kind !== 'rect') text.setAttribute('y', h / 2 + 9);
+  else if (shape.color) text.style.fill = labelColor(shape.color);
   if (shape.label && label !== undefined) g.append(text);
   return { g, text };
 }
@@ -291,6 +306,14 @@ function sceneView(scene) {
       const { g } = drawShape(e.shape, 'none');
       place(g, e.x, e.y);
       background.append(g);
+    } else if (e.type === 'drawValue') {
+      const shapes = e.shapes.map(x => drawShape(x, 'none', track.name).g);
+      for (const g of shapes) place(g, e.x, e.y);
+      background.append(...shapes);
+      updates.push(t => {
+        const state = e.states[lastIndex(track.values, t, x => x[0])];
+        shapes.forEach((g, i) => { g.style.display = i === state ? '' : 'none'; });
+      });
     } else if (e.type === 'value') {
       const node = textAt(e);
       updates.push(t => { node.textContent = (e.prefix ?? '') + (track.state ? number(levelAt(track, t)) : format(valueAt(track.values, t), t)) + (e.suffix ?? ''); });

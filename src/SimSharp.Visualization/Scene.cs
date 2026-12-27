@@ -63,10 +63,39 @@ namespace SimSharp.Visualization {
     }
 
     /// <summary>
+    /// Adds a shape that depends on a value, e.g., the color of a machine that may be broken.
+    /// The label is the name of the track.
+    /// </summary>
+    /// <param name="track">The track of the value.</param>
+    /// <param name="getShape">Returns the shape for a value or null if nothing should be displayed. It is called when the recording is written.</param>
+    /// <param name="x">The horizontal position of the center.</param>
+    /// <param name="y">The vertical position of the center.</param>
+    public Scene Draw<T>(ValueTrack<T> track, Func<T, Shape> getShape, double x, double y) {
+      if (track == null) throw new ArgumentNullException(nameof(track));
+      if (getShape == null) throw new ArgumentNullException(nameof(getShape));
+      return Add("drawValue", x, y, (w, index) => {
+        // every shape is only written once, the states refer to them and belong to the values of the track
+        var shapes = new List<string>();
+        var states = track.Series.Points.Select(point => {
+          var shape = getShape(point.Value);
+          if (shape == null) return -1;
+          var text = new StringWriter();
+          shape.Write(text);
+          var state = shapes.IndexOf(text.ToString());
+          if (state >= 0) return state;
+          shapes.Add(text.ToString());
+          return shapes.Count - 1;
+        }).ToList();
+        w.Write(",\"track\":" + index(track) + ",\"shapes\":[" + string.Join(",", shapes) + "],\"states\":[" + string.Join(",", states) + "]");
+      }, track);
+    }
+
+    /// <summary>
     /// Displays the entities in a list in a row, e.g., those that wait for a resource.
     /// </summary>
     /// <remarks>
     /// Entities that use a resource with a capacity of up to 50 keep their position, all others move up.
+    /// In a <see cref="ResourcePool"/>, the position belongs to the resource that is used, in the order of the pool.
     /// </remarks>
     /// <param name="track">The track of the resource, container or store.</param>
     /// <param name="list">The list to display.</param>

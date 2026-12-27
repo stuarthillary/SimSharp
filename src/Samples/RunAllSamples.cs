@@ -14,9 +14,24 @@ namespace SimSharp.Samples {
       if (args.Length == 2 && args[0] == "--replay") {
         // Only run the samples that can be replayed and write the replays to the given folder
         Directory.CreateDirectory(args[1]);
-        new GasStationRefueling().Simulate(replayFile: Path.Combine(args[1], "GasStationRefueling.html"));
+        string GetFile(string name) => Path.Combine(args[1], name + ".html");
+        new BankRenege().Simulate(replayFile: GetFile(nameof(BankRenege)));
         Console.WriteLine();
-        new ForkliftTransport().Simulate(replayFile: Path.Combine(args[1], "ForkliftTransport.html"));
+        new GasStationRefueling().Simulate(replayFile: GetFile(nameof(GasStationRefueling)));
+        Console.WriteLine();
+        new ForkliftTransport().Simulate(replayFile: GetFile(nameof(ForkliftTransport)));
+        Console.WriteLine();
+        new MachineShop().Simulate(replayFile: GetFile(nameof(MachineShop)));
+        Console.WriteLine();
+        new SteelFactory().Simulate(replayFile: GetFile(nameof(SteelFactory)));
+        Console.WriteLine();
+        new MachineShopSpecialist().Simulate(replayFile: GetFile(nameof(MachineShopSpecialist)));
+        Console.WriteLine();
+        new SimpleShop().Simulate(replayFile: GetFile(nameof(SimpleShop)));
+        Console.WriteLine();
+        new KanbanControl().Simulate(replayFile: GetFile(nameof(KanbanControl)));
+        Console.WriteLine();
+        new MM1Queueing().Simulate(replayFile: GetFile(nameof(MM1Queueing)));
         return;
       }
       // Run all samples one after another

@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using SimSharp.Visualization;
 using static SimSharp.Distributions;
 
 namespace SimSharp.Samples {
@@ -19,7 +20,7 @@ namespace SimSharp.Samples {
     private IEnumerable<Event> Source(Simulation env, Resource counter) {
       for (int i = 0; i < NewCustomers; i++) {
         var c = Customer(env, "Customer " + i, counter, EXP(TimeSpan.FromMinutes(12.0)));
-        env.Process(c);
+        env.Process(c).Name = "Customer " + i;
         yield return env.Timeout(Arrival);
       }
     }
@@ -50,7 +51,9 @@ namespace SimSharp.Samples {
       }
     }
 
-    public void Simulate(int rseed = 41) {
+    /// <param name="rseed">The seed of the random number generator.</param>
+    /// <param name="replayFile">If given, a replay of the simulation is written to this HTML file.</param>
+    public void Simulate(int rseed = 41, string replayFile = null) {
       // Setup and start the simulation
       var start = new DateTime(2014, 2, 1);
       // Create an environment and start the setup process
@@ -63,11 +66,32 @@ namespace SimSharp.Samples {
         QueueLength = new TimeSeriesMonitor(env, name: "Queue Length", collect: true),
       };
       env.Process(Source(env, counter));
+
+      // The processes above do not know about the replay
+      var recorder = replayFile != null ? new Recorder(env) : null;
+      var scene = recorder != null ? CreateScene(recorder, counter) : null;
+
       env.Run();
+      recorder?.SaveHtml(replayFile, "Bank renege", scene);
       env.Log(counter.BreakOffTime.Summarize());
       env.Log(counter.Utilization.Summarize());
       env.Log(counter.WaitingTime.Summarize());
       env.Log(counter.QueueLength.Summarize());
+    }
+
+    private Scene CreateScene(Recorder recorder, Resource counter) {
+      var track = recorder.Track("Counter", counter);
+      var served = recorder.Track("Served", () => ((SampleMonitor)counter.WaitingTime).Count);
+      var reneged = recorder.Track("Gave up", () => ((SampleMonitor)counter.BreakOffTime).Count);
+      var customer = Shape.Symbol("\U0001F9CD", 44);
+      return new Scene(640, 240)
+        .Text(40, 40, "Waiting")
+        .Entities(track, StateList.Waiting, 340, 110, dx: -80, shape: customer, max: 4)
+        .Text(430, 40, "Counter")
+        .Draw(Shape.Rectangle(16, 90, "peru"), 510, 110)
+        .Entities(track, StateList.Active, 460, 110, shape: customer)
+        .Value(served, 430, 210, "Reached the counter: ")
+        .Value(reneged, 40, 210, "Gave up: ");
     }
   }
 }

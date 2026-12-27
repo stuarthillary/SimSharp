@@ -495,6 +495,26 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void ShapeDependsOnValue() {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var recorder = new Recorder(env);
+      var value = 1;
+      var track = recorder.Track("value", () => value);
+      IEnumerable<Event> Change() {
+        foreach (var x in new[] { 5, 2, 0 }) {
+          yield return env.TimeoutD(1);
+          value = x;
+        }
+      }
+      env.Process(Change());
+      env.Run();
+      var scene = new Scene().Draw(track, x => x == 0 ? null : Shape.Circle(1, x > 3 ? "red" : "green"), 3, 4);
+      Assert.Contains("{\"type\":\"drawValue\",\"x\":3,\"y\":4,\"track\":0,\"shapes\":["
+        + "{\"kind\":\"circle\",\"width\":2,\"height\":2,\"color\":\"green\",\"label\":true},"
+        + "{\"kind\":\"circle\",\"width\":2,\"height\":2,\"color\":\"red\",\"label\":true}],\"states\":[0,1,0,-1]}", GetHtml(recorder, scene));
+    }
+
+    [Fact]
     public void SceneMustUseTracksOfTheRecorder() {
       var env = new Simulation();
       var track = new Recorder(env).Track("tank", new Container(env));

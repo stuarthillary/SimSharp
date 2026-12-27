@@ -26,7 +26,7 @@ namespace SimSharp.Processes {
 
     /// <summary>Tracks the number of entities in this step.</summary>
     public ITimeSeriesMonitor WIP { get; set; }
-    /// <summary>Tracks the time that entities have spent in this step. Those that failed are not included.</summary>
+    /// <summary>Tracks the time that entities have spent in this step. Only those that have completed it are included.</summary>
     public ISampleMonitor LeadTime { get; set; }
 
     /// <summary>Occurs when an entity enters this step.</summary>
@@ -35,6 +35,9 @@ namespace SimSharp.Processes {
     public event Action<T, FlowContext> Exited;
     /// <summary>Occurs when an entity leaves the flow in this step, because an interrupt or a failed event was not handled.</summary>
     public event Action<T, FlowContext> Failed;
+
+    /// <summary>Occurs when an entity leaves the flow in this step, e.g., because it has waited for too long.</summary>
+    public event Action<T, FlowContext> Left;
 
     /// <summary>
     /// Describes what happens to an entity in this step.
@@ -48,17 +51,21 @@ namespace SimSharp.Processes {
       var env = context.Environment;
       var start = env.NowT;
       context.MustRestart = false;
-      WIP?.UpdateTo(++Count);
+      Count++; // also without a monitor
+      WIP?.UpdateTo(Count);
       try {
         Entered?.Invoke(entity, context);
         foreach (var @event in Run(entity, context)) {
-          if (context.IsInterrupted) break; // the step did not react
+          if (context.IsStopped) break; // the step did not react
           yield return @event;
         }
       } finally {
-        WIP?.UpdateTo(--Count);
+        Count--;
+        WIP?.UpdateTo(Count);
       }
-      if (context.IsInterrupted) {
+      if (context.HasLeft || context.IsInterrupted && context.Process.Value is TimeLimitReached) {
+        Left?.Invoke(entity, context);
+      } else if (context.IsInterrupted) {
         Failed?.Invoke(entity, context);
       } else {
         LeadTime?.Add(env.ToDouble(env.NowT - start));

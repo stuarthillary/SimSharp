@@ -353,6 +353,18 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void StepsCountTheirEntitiesWithoutAMonitor() {
+      var flow = new Flow<int>().Delay(Minutes(2));
+      flow.Start(env, 0);
+      flow.Start(env, 1);
+      env.Run(Minutes(1));
+      Assert.Equal(2, flow.Count);
+      Assert.Equal(2, flow.Steps[0].Count);
+      env.Run();
+      Assert.Equal(0, flow.Count);
+    }
+
+    [Fact]
     public void ShortDelaysAreNotRoundedToZero() {
       var simulation = new Simulation(TimeUnit.Second);
       new Flow<int>().Delay(TimeSpan.FromMilliseconds(1)).Start(simulation, 0);

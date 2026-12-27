@@ -14,6 +14,7 @@ namespace SimSharp.Processes {
   /// </summary>
   public sealed class FlowContext {
     private sealed class Attachment {
+      public long Id;
       public IObservableResource Resource;
       public Func<Request> CreateRequest;
       public Action<Request> Release;
@@ -28,6 +29,7 @@ namespace SimSharp.Processes {
     private readonly List<Attachment> attachments = new List<Attachment>();
     // Each preemption interrupts the process, but the first interrupt already reveals all of them
     private int expectedInterrupts;
+    private long lastId;
 
     public Simulation Environment { get; }
 
@@ -51,6 +53,14 @@ namespace SimSharp.Processes {
     public bool IsInterrupted { get { return !Process.IsOk; } }
 
     /// <summary>
+    /// Whether the entity leaves the flow without completing the remaining steps.
+    /// </summary>
+    public bool HasLeft { get; private set; }
+
+    // The remainder of a step must not be executed
+    internal bool IsStopped { get { return HasLeft || IsInterrupted; } }
+
+    /// <summary>
     /// Whether, since the current step has started, a resource with <see cref="PreemptionPolicy.Restart"/> was lost.
     /// </summary>
     public bool MustRestart { get; internal set; }
@@ -59,6 +69,14 @@ namespace SimSharp.Processes {
       Environment = environment;
       Process = process;
       StartTime = environment.NowT;
+    }
+
+    /// <summary>
+    /// Lets the entity leave the flow, including all flows that this is a part of. The current step should
+    /// end afterwards. In contrast to a failure, the process of the entity succeeds.
+    /// </summary>
+    public void Leave() {
+      HasLeft = true;
     }
 
     /// <summary>
@@ -132,6 +150,7 @@ namespace SimSharp.Processes {
 
     internal void Attach<T>(IResourceAdapter<T> adapter, T entity, PreemptionPolicy policy) {
       attachments.Add(new Attachment {
+        Id = ++lastId,
         Resource = adapter.Resource,
         CreateRequest = () => adapter.Request(entity),
         Release = adapter.Release,
@@ -141,18 +160,27 @@ namespace SimSharp.Processes {
     }
 
     internal void Detach(IObservableResource resource) {
-      var attachment = FindOrThrow(resource);
+      Detach(FindOrThrow(resource));
+    }
+
+    private void Detach(Attachment attachment) {
       attachments.Remove(attachment);
       // The entity was faster than the interrupt
       if (attachment.IsPreempted && !attachment.IsLost) expectedInterrupts++;
       attachment.Release(attachment.Request);
     }
 
-    internal void DetachAll() {
-      for (var i = attachments.Count - 1; i >= 0; i--)
-        attachments[i].Release(attachments[i].Request);
-      attachments.Clear();
+    /// <summary>
+    /// Identifies the resources that are attached from now on, see <see cref="DetachSince"/>.
+    /// </summary>
+    internal long Mark() => lastId;
+
+    internal void DetachSince(long mark) {
+      while (attachments.Count > 0 && attachments[attachments.Count - 1].Id > mark)
+        Detach(attachments[attachments.Count - 1]);
     }
+
+    internal void DetachAll() => DetachSince(0);
 
     private Attachment Find(IObservableResource resource) {
       return attachments.FindLast(x => ReferenceEquals(x.Resource, resource));

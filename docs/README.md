@@ -145,7 +145,7 @@ flow.Create(env, OrderArrival, () => new Order());
 
 `Create` lets new entities arrive, while `Start` lets a single entity enter the flow and returns its process. Each entity is a process of its own and the `Subject` of that process. The number of events is the same as for a handwritten process, but moving through the steps has some overhead: an M/M/1 model takes about 1.7 times as long and allocates about 1.7 times the memory.
 
-`Attach` can be used with `Resource`, `PriorityResource`, `PreemptiveResource` and `ResourcePool`. Priorities and filters may depend on the entity. Resources that are still attached when an entity has completed the last step, or when it fails, are released automatically.
+`Attach` can be used with `Resource`, `PriorityResource`, `PreemptiveResource` and `ResourcePool`. Priorities and filters may depend on the entity. Resources that are still attached when an entity has completed the last step, leaves, or fails, are released automatically.
 
 An entity that is interrupted fails, unless the reason is that it has lost a *PreemptiveResource* for which another policy was chosen:
 
@@ -161,12 +161,58 @@ flow.Attach(technician, priority: x => x.IsUrgent ? 0 : 1, preempt: true, whenPr
 
 Other resources are kept while waiting for the lost one. As with handwritten processes, this may lead to a deadlock when entities wait for each other.
 
-Every step has the events `Entered`, `Exited`, and `Failed` and the monitors `WIP` and `LeadTime`. A flow is a step as well, so flows can be nested in order to observe a part of them. To access a step, create it and add it with `Then`:
+#### Routing Entities
+
+`Distribute` sends each entity to one of several steps, which usually are flows. Afterwards, all of them continue with the next step.
+
+```csharp
+flow.Distribute(Routing.LeastBusy, checkout1, checkout2);   // or RoundRobin, Random
+flow.Distribute(new[] { 0.95, 0.05 }, pack, inspect);       // relative frequencies
+flow.Distribute(order => order.IsGift ? giftWrap : null);   // null: continue without any
+flow.RepeatWhile(part => part.IsDefective, x => x.Attach(machine).Delay(ProcessingTime).Detach(machine));
+```
+
+`LeastBusy` considers the number of entities in each step, whether they are waiting or being served. `RepeatWhile` does the steps at least once.
+
+#### Leaving Early
+
+`Within` lets entities give up if they do not complete some steps in time. They release what they have attached in these steps, optionally do something else, and leave the flow:
+
+```csharp
+flow.Within(Patience, x => x.Attach(counter), otherwise: x => x.Do(customer => customer.IsAngry = true))
+  .Delay(ServiceTime);
+```
+
+In case of a tie, the entity is served. With a limit of zero entities do not wait at all, which can be used to limit how many of them may wait. In the following, customers are turned away if ten others are waiting:
+
+```csharp
+flow.Within(TimeSpan.Zero, x => x.Attach(waitingRoom)) // a Resource with a capacity of 10
+  .Attach(counter).Detach(waitingRoom);
+```
+
+`Leave(condition)` lets entities leave at a certain point. An entity that leaves does not fail, its process succeeds. When it leaves, it also leaves all flows that the current one is part of.
+
+#### Queues
+
+Entities that wait for a resource form a queue already. `Queue` is useful if another process decides who is next. The entity waits in a `Store<T>`, which defines the capacity and the order, and continues when the other process gets it:
+
+```csharp
+var orders = new Store<Order>(env, capacity: 20, itemPolicy: QueuePolicy.Priority);
+flow.Queue(orders, priority: x => x.Urgency, whenFull: x => x.Do(order => order.IsRejected = true));
+```
+
+If the store is full, entities leave after doing the steps of `whenFull`. Without it, they wait until there is space. Entities that give up while they are in the store are removed by a get, thus the monitors of the store include them.
+
+#### Observing Steps
+
+Every step has the events `Entered`, `Exited`, `Left`, and `Failed` and the monitors `WIP` and `LeadTime`. A flow is a step as well, so flows can be nested in order to observe a part of them. To access a step, create it and add it with `Then`:
 
 ```csharp
 var service = new Delay<Order>(ProcessingTime) { WIP = new TimeSeriesMonitor(env, name: "In service") };
 flow.Then(service);
 ```
+
+#### Custom Steps
 
 Everything else can be described by a method that yields events. It is part of the entity's process:
 
@@ -178,7 +224,7 @@ IEnumerable<Event> Refuel(Truck truck, FlowContext context) {
 flow.Then(Refuel);
 ```
 
-If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts.
+If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts. The time limits of `Within` are interrupts as well, their cause is of type `TimeLimitReached` and must not be handled. With `context.Leave()` the entity leaves the flow, the method should end right after it.
 
 ### Environments
 
@@ -355,8 +401,9 @@ These model describe a two-step production. The first step may be blocked by the
 
 * Usage of a flow instead of handwritten processes
 * Preemption of resources that are attached to an entity
+* Repeating steps and leaving early
 
-In this model devices are repaired by technicians and occupy a workbench in the meantime. Urgent repairs interrupt others, which are continued later.
+In this model devices are repaired by technicians and occupy a workbench in the meantime. Urgent repairs interrupt others, which are continued later. Some repairs have to be repeated and some customers leave because they have to wait for too long.
 
 ##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 

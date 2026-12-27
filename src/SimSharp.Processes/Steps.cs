@@ -15,26 +15,11 @@ namespace SimSharp.Processes {
   public sealed class Delay<T> : Step<T> {
     private readonly Func<T, Simulation, SimDuration> getDuration;
 
-    public Delay(TimeSpan duration) : this(_ => duration) { }
-    public Delay(IDistribution<TimeSpan> duration) {
-      if (duration == null) throw new ArgumentNullException(nameof(duration));
-      getDuration = (_, env) => ToDuration(env, env.Rand(duration));
-    }
-    public Delay(IDistribution<SimDuration> duration) {
-      if (duration == null) throw new ArgumentNullException(nameof(duration));
-      getDuration = (_, env) => env.Rand(duration);
-    }
+    public Delay(TimeSpan duration) { getDuration = Duration.From<T>(duration); }
+    public Delay(IDistribution<TimeSpan> duration) { getDuration = Duration.From<T>(duration); }
+    public Delay(IDistribution<SimDuration> duration) { getDuration = Duration.From<T>(duration); }
     /// <param name="duration">Returns the duration for an entity.</param>
-    public Delay(Func<T, TimeSpan> duration) {
-      if (duration == null) throw new ArgumentNullException(nameof(duration));
-      getDuration = (entity, env) => ToDuration(env, duration(entity));
-    }
-
-    private static SimDuration ToDuration(Simulation env, TimeSpan duration) {
-      var result = env.ToDuration(duration);
-      // As for other timeouts, short delays must not be rounded to 0
-      return result == SimDuration.Zero ? new SimDuration(Math.Sign(duration.Ticks)) : result;
-    }
+    public Delay(Func<T, TimeSpan> duration) { getDuration = Duration.From(duration); }
 
     protected override IEnumerable<Event> Run(T entity, FlowContext context) {
       var env = context.Environment;

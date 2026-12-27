@@ -14,7 +14,7 @@ namespace SimSharp.Processes {
   /// </summary>
   /// <remarks>
   /// Each entity is a separate process. All resources that are still attached are released when the entity
-  /// has completed the last step or fails.
+  /// has completed the last step, leaves, or fails.
   /// </remarks>
   /// <typeparam name="T">The type of the entities.</typeparam>
   public sealed class Flow<T> : Step<T> {
@@ -81,6 +81,62 @@ namespace SimSharp.Processes {
     public Flow<T> Detach(IObservableResource resource) => Then(new Detach<T>(resource));
 
     /// <summary>
+    /// Chooses one of several steps for each entity. Usually, these are flows.
+    /// </summary>
+    public Flow<T> Distribute(Routing routing, params Step<T>[] steps) => Then(new Distribute<T>(routing, steps));
+    /// <inheritdoc cref="Distribute(Routing, Step{T}[])"/>
+    /// <param name="weights">The relative frequency of each step.</param>
+    public Flow<T> Distribute(IEnumerable<double> weights, params Step<T>[] steps) => Then(new Distribute<T>(weights, steps));
+    /// <inheritdoc cref="Distribute(Routing, Step{T}[])"/>
+    /// <param name="select">Returns the step for an entity, or null if it should continue without any.</param>
+    public Flow<T> Distribute(Func<T, Step<T>> select) => Then(new Distribute<T>(select));
+
+    /// <summary>
+    /// Adds steps that are done at least once, and again as long as the condition is true.
+    /// </summary>
+    /// <param name="steps">Adds the steps to a new flow.</param>
+    public Flow<T> RepeatWhile(Func<T, bool> condition, Action<Flow<T>> steps) => Then(new Repeat<T>(Build(steps), condition));
+
+    /// <summary>
+    /// Adds steps that have to be completed within some time. Otherwise, the entity releases the resources
+    /// that were attached in these steps and leaves the flow.
+    /// </summary>
+    /// <param name="limit">The time after which an entity gives up. If it is 0, the entity does not wait at all.</param>
+    /// <param name="steps">Adds the steps to a new flow.</param>
+    /// <param name="otherwise">Adds what an entity does before it leaves to a new flow.</param>
+    public Flow<T> Within(TimeSpan limit, Action<Flow<T>> steps, Action<Flow<T>> otherwise = null) => Then(new TimeLimit<T>(limit, Build(steps), BuildOptional(otherwise)));
+    /// <inheritdoc cref="Within(TimeSpan, Action{Flow{T}}, Action{Flow{T}})"/>
+    public Flow<T> Within(IDistribution<TimeSpan> limit, Action<Flow<T>> steps, Action<Flow<T>> otherwise = null) => Then(new TimeLimit<T>(limit, Build(steps), BuildOptional(otherwise)));
+    /// <inheritdoc cref="Within(TimeSpan, Action{Flow{T}}, Action{Flow{T}})"/>
+    public Flow<T> Within(IDistribution<SimDuration> limit, Action<Flow<T>> steps, Action<Flow<T>> otherwise = null) => Then(new TimeLimit<T>(limit, Build(steps), BuildOptional(otherwise)));
+    /// <inheritdoc cref="Within(TimeSpan, Action{Flow{T}}, Action{Flow{T}})"/>
+    public Flow<T> Within(Func<T, TimeSpan> limit, Action<Flow<T>> steps, Action<Flow<T>> otherwise = null) => Then(new TimeLimit<T>(limit, Build(steps), BuildOptional(otherwise)));
+
+    /// <summary>
+    /// Lets entities leave the flow without completing the remaining steps.
+    /// </summary>
+    /// <param name="condition">Whether an entity leaves, defaults to all.</param>
+    public Flow<T> Leave(Func<T, bool> condition = null) {
+      return Do((entity, context) => { if (condition == null || condition(entity)) context.Leave(); });
+    }
+
+    /// <summary>
+    /// Puts entities into the store, where they wait until another process gets them.
+    /// </summary>
+    /// <param name="priority">The priority of an entity (smaller value = higher priority), if the store uses <see cref="QueuePolicy.Priority"/>.</param>
+    /// <param name="whenFull">Adds what an entity does before it leaves, because the store is full, to a new flow. If this is null, entities wait until there is space.</param>
+    public Flow<T> Queue(Store<T> store, Func<T, double> priority = null, Action<Flow<T>> whenFull = null) => Then(new QueueStep<T>(store, priority, BuildOptional(whenFull)));
+
+    private static Flow<T> Build(Action<Flow<T>> steps) {
+      if (steps == null) throw new ArgumentNullException(nameof(steps));
+      var flow = new Flow<T>();
+      steps(flow);
+      return flow;
+    }
+
+    private static Flow<T> BuildOptional(Action<Flow<T>> steps) => steps == null ? null : Build(steps);
+
+    /// <summary>
     /// Creates a process in which the entity moves through this flow. The entity is the <see cref="Process.Subject"/>.
     /// </summary>
     /// <returns>The process, which can be waited for. It fails if the entity fails.</returns>
@@ -131,7 +187,7 @@ namespace SimSharp.Processes {
     protected override IEnumerable<Event> Run(T entity, FlowContext context) {
       foreach (var step in steps) {
         foreach (var @event in step.Execute(entity, context)) yield return @event;
-        if (context.IsInterrupted) yield break;
+        if (context.IsStopped) yield break;
       }
     }
   }

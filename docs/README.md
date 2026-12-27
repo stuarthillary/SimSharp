@@ -451,6 +451,14 @@ In this model painted frames are dried in batches and assembled with wheels, whi
 
 In this model lots of wafers visit the same tools once for each layer. The tools break down and share a few technicians. The exposure of a lot continues after the repair, while etching and oxidation have to start again. It compares the effect of additional tools with that of another technician. As every tool also has to be repaired, one at the wrong place can even make the line slower.
 
+##### [ContainerPortFlow](../src/Samples/ContainerPortFlow.cs)
+
+* Animated replay of a flow, including movements and breakdowns
+* Several resources that are attached at the same time and individual resources of a *ResourcePool*
+* Parallel steps, time limits, and a store with a limited capacity between two flows
+
+In this model ships are towed to a berth, where a crane unloads their containers while some of them are refueled. Trucks carry the containers away. When a crane breaks down, the ship has to stay at its berth and others have to wait. Ships that would have to wait for too long use a different port. It shows how much delay a single unreliable crane causes, and compares faster repairs with a better crane. The replay shows the first two days with the unreliable crane.
+
 ##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 
 * Running a process that awaits some timeout in realtime

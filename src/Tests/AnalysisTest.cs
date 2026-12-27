@@ -333,5 +333,43 @@ namespace SimSharp.Tests {
       Assert.Equal(3.0, monitor.Mean);
       Assert.True(monitor.StdDev > 0);
     }
+
+    // the first two columns of the histogram: upper bound of the bin and its duration
+    private static double[][] Histogram(string summary) {
+      return summary.Split(new[] { System.Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries)
+        .SkipWhile(x => x != "Histogram").Skip(3)
+        .Select(x => x.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Take(2).Select(double.Parse).ToArray())
+        .ToArray();
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(20)]
+    [InlineData(50)]
+    public void TestHistogramUsesMaxBins(int maxBins) {
+      var env = new Simulation();
+      var series = new TimeSeriesMonitor(env, collect: true);
+      for (var level = 0; level <= 100; level++) {
+        series.UpdateTo(level);
+        env.RunD(1);
+      }
+
+      var width = 100 / maxBins;
+      // the first bin only contains the minimum
+      var expected = Enumerable.Range(0, maxBins + 1).Select(x => new double[] { x * width, x == 0 ? 1 : width }).ToArray();
+      Assert.Equal(expected, Histogram(series.Summarize(maxBins: maxBins)));
+    }
+
+    [Fact]
+    public void TestHistogramUsesBinWidth() {
+      var env = new Simulation();
+      var series = new TimeSeriesMonitor(env, collect: true);
+      foreach (var level in new[] { 0, 1, 2, 3, 4 }) {
+        series.UpdateTo(level);
+        env.RunD(1);
+      }
+      Assert.Equal(new[] { new[] { 0.0, 1 }, new[] { 2.0, 2 }, new[] { 4.0, 2 } }, Histogram(series.Summarize(maxBins: 10, binWidth: 2)));
+    }
   }
 }

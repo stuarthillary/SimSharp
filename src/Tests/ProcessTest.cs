@@ -502,6 +502,54 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void TestYieldProcessedEventAfterHandledFault() {
+      // A handled fault must not be delivered again when the next event has already been processed.
+      var env = new Simulation(defaultStep: TimeSpan.FromSeconds(1));
+      var log = new List<string>();
+      var done = new Event(env);
+      done.Succeed("done");
+      var victim = env.Process(YieldProcessedAfterFault(env, done, log));
+      env.Process(InterruptAt(env, victim, 3, "interrupt"));
+      env.Run();
+      Assert.Equal(new[] { "fault interrupt@3", "ok done@3", "ok @5" }, log);
+      Assert.True(victim.IsOk);
+    }
+
+    [Fact]
+    public void TestYieldProcessedFailedEventAfterHandledFault() {
+      // The failure of the processed event is delivered instead of the fault that was handled before.
+      var env = new Simulation(defaultStep: TimeSpan.FromSeconds(1));
+      var log = new List<string>();
+      var failed = new Event(env);
+      failed.Fail("failure");
+      var victim = env.Process(YieldProcessedAfterFault(env, failed, log));
+      env.Process(InterruptAt(env, victim, 3, "interrupt"));
+      env.Run();
+      Assert.Equal(new[] { "fault interrupt@3", "fault failure@3", "ok @5" }, log);
+      Assert.True(victim.IsOk);
+    }
+
+    private IEnumerable<Event> YieldProcessedAfterFault(Simulation env, Event processed, List<string> log) {
+      yield return env.TimeoutD(10);
+      LogOutcome(env, log);
+      Assert.True(processed.IsProcessed);
+      yield return processed;
+      LogOutcome(env, log);
+      yield return env.TimeoutD(2);
+      LogOutcome(env, log);
+    }
+
+    private void LogOutcome(Simulation env, List<string> log) {
+      var outcome = env.ActiveProcess.HandleFault() ? "fault" : "ok";
+      log.Add(outcome + " " + env.ActiveProcess.Value + "@" + env.NowD);
+    }
+
+    private IEnumerable<Event> InterruptAt(Simulation env, Process victim, double delay, object cause) {
+      yield return env.TimeoutD(delay);
+      victim.Interrupt(cause);
+    }
+
+    [Fact]
     public void TestPrioritizedProcesses() {
       var env = new Simulation(defaultStep: TimeSpan.FromMinutes(1));
       var order = new List<int>();

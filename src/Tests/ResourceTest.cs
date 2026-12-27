@@ -111,6 +111,39 @@ namespace SimSharp.Tests {
     }
 
     [Fact]
+    public void TestResourceGrantedAtTheSameTimeAsTimeout() {
+      var env = new Simulation();
+      var resource = new Resource(env, capacity: 1);
+      var isChecked = false;
+      IEnumerable<Event> Waiting() {
+        yield return env.TimeoutD(1);
+        using (var req = resource.Request()) {
+          var timeout = env.TimeoutD(4); // occurs after the resource is released, but before that is processed
+          yield return req | timeout;
+          Assert.Equal(5, env.NowD);
+          Assert.True(timeout.IsProcessed);
+          Assert.True(req.IsTriggered); // the resource is in use
+          Assert.False(req.IsProcessed);
+          Assert.Equal(1, resource.InUse);
+          isChecked = true;
+          yield return env.TimeoutD(1);
+        }
+      }
+      IEnumerable<Event> Using() {
+        using (var req = resource.Request()) {
+          yield return req;
+          yield return env.TimeoutD(5);
+        }
+      }
+      env.Process(Using());
+      env.Process(Waiting());
+      env.Run();
+      Assert.True(isChecked);
+      Assert.Equal(6, env.NowD);
+      Assert.Equal(0, resource.InUse);
+    }
+
+    [Fact]
     public void TestResourceSlots() {
       var start = new DateTime(2014, 4, 1);
       var env = new Simulation(start);

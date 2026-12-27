@@ -15,6 +15,7 @@ namespace SimSharp.Samples {
   public class MM1Queueing {
     private static readonly ExponentialTime OrderArrival = EXP(TimeSpan.FromMinutes(3.33));
     private static readonly ExponentialTime ProcessingTime = EXP(TimeSpan.FromMinutes(2.5));
+    private static readonly TimeSpan WarmupTime = TimeSpan.FromDays(32);
     
     private IEnumerable<Event> Source(Simulation env, Resource server) {
       while (true) {
@@ -37,7 +38,7 @@ namespace SimSharp.Samples {
     }
 
     /// <param name="repetitions">The number of simulation runs.</param>
-    /// <param name="replayFile">If given, a replay of the first hours of the first run is written to this HTML file.</param>
+    /// <param name="replayFile">If given, a replay of some days of the first run is written to this HTML file.</param>
     public void Simulate(int repetitions = 5, string replayFile = null) {
       var lambda = 1 / OrderArrival.Mean.TotalDays;
       var mu = 1 / ProcessingTime.Mean.TotalDays;
@@ -98,11 +99,16 @@ namespace SimSharp.Samples {
 
         env.Process(Source(env, server));
         if (i == 0 && replayFile != null) {
-          // A recorder is only valid until the environment is reset
-          var recorder = new Recorder(env);
-          recorder.SaveHtmlAfter(env, TimeSpan.FromHours(12), replayFile, "M/M/1 queueing", CreateScene(recorder, server));
+          // The monitors are not active during the warmup
+          env.Timeout(WarmupTime).AddCallback(_ => {
+            // A recorder is only valid until the environment is reset
+            var recorder = new Recorder(env);
+            var scene = CreateScene(recorder, server);
+            var dashboard = CreateDashboard(env, recorder, server, rho, analyticWIP, analyticLeadtime, analyticWaitingtime);
+            recorder.SaveHtmlAfter(env, TimeSpan.FromDays(3), replayFile, "M/M/1 queueing", scene, dashboard);
+          });
         }
-        env.Process(HandleWarmup(env, TimeSpan.FromDays(32), utilization, wip, leadtime, waitingtime));
+        env.Process(HandleWarmup(env, WarmupTime, utilization, wip, leadtime, waitingtime));
         env.Run(TimeSpan.FromDays(365));
       }
 
@@ -125,6 +131,30 @@ namespace SimSharp.Samples {
         .Text(630, 40, "Server")
         .Draw(Shape.Rectangle(70, 70, "none"), 655, 105)
         .Entities(track, StateList.Active, 655, 100, shape: order);
+    }
+
+    private Dashboard CreateDashboard(Simulation env, Recorder recorder, Resource server, double analyticUtilization, double analyticWIP, double analyticLeadtime, double analyticWaitingtime) {
+      // The monitors use the unit of the environment, but a day is too long for the replay
+      double ToMinutes(double time) => env.ToTimeSpan(time).TotalMinutes;
+      SampleMonitor InMinutes(ISampleMonitor monitor) {
+        var result = new SampleMonitor();
+        monitor.Updated += (_, __) => result.Add(ToMinutes(monitor.Last));
+        return result;
+      }
+
+      var wip = recorder.Track("Orders in the system", server.WIP);
+      var expectedWip = recorder.Track("Expected orders in the system", () => analyticWIP);
+      var leadtime = recorder.Track("Lead time", InMinutes(server.LeadTime));
+      var expectedLeadtime = recorder.Track("Expected lead time", () => ToMinutes(analyticLeadtime));
+      var waitingtime = recorder.Track("Waiting time", InMinutes(server.WaitingTime));
+      var expectedWaitingtime = recorder.Track("Expected waiting time", () => ToMinutes(analyticWaitingtime));
+      var utilization = recorder.Track("Utilization", server.Utilization);
+      var expectedUtilization = recorder.Track("Expected utilization", () => analyticUtilization);
+      return new Dashboard()
+        .Line("Orders in the system", wip, expectedWip)
+        .Line("Lead time in minutes", leadtime, expectedLeadtime)
+        .Table("Statistics, times in minutes", utilization, expectedUtilization, wip, expectedWip,
+          leadtime, expectedLeadtime, waitingtime, expectedWaitingtime);
     }
   }
 }

@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SimSharp.Visualization;
 using static SimSharp.Distributions;
 
 namespace SimSharp.Samples {
@@ -70,6 +71,7 @@ namespace SimSharp.Samples {
 
         // Start "working" and "break_machine" processes for this machine.
         Process = env.Process(Working(repairman));
+        Process.Name = name;
         env.Process(BreakMachine());
       }
 
@@ -119,7 +121,9 @@ namespace SimSharp.Samples {
       }
     }
 
-    public void Simulate(int rseed = RandomSeed) {
+    /// <param name="rseed">The seed of the random number generator.</param>
+    /// <param name="replayFile">If given, a replay of the first hours is written to this HTML file.</param>
+    public void Simulate(int rseed = RandomSeed, string replayFile = null) {
       // Setup and start the simulation
       // Create an environment and start the setup process
       var start = new DateTime(2014, 2, 1);
@@ -128,6 +132,12 @@ namespace SimSharp.Samples {
       var repairman = new ResourcePool(env, new[] { Jack, John });
       var machines = Enumerable.Range(0, NumMachines).Select(x => new Machine(env, "Machine " + x, (MachineBrands)(x % Enum.GetValues(typeof(MachineBrands)).Length), repairman)).ToArray();
 
+      if (replayFile != null) {
+        // The processes above do not know about the replay
+        var recorder = new Recorder(env);
+        recorder.SaveHtmlAfter(env, TimeSpan.FromHours(12), replayFile, "Machine shop specialist", CreateScene(recorder, repairman, machines));
+      }
+
       // Execute!
       env.Run(SimTime);
 
@@ -135,6 +145,26 @@ namespace SimSharp.Samples {
       env.Log("Machine shop results after {0} days.", (env.Now - start).TotalDays);
       foreach (var machine in machines)
         env.Log("{0} made {1} parts.", machine.Name, machine.PartsMade);
+    }
+
+    private Scene CreateScene(Recorder recorder, ResourcePool repairman, Machine[] machines) {
+      var working = Shape.Rectangle(100, 40, "mediumseagreen");
+      var broken = Shape.Rectangle(100, 40, "tomato");
+      var ticket = Shape.Rectangle(90, 26);
+      var repairmen = recorder.Track("Repairmen", repairman, x => x == Jack ? "Jack" : "John");
+      var scene = new Scene(720, 330)
+        .Text(40, 210, "Waiting for repair")
+        .Entities(repairmen, StateList.Waiting, 85, 245, dx: 96, shape: ticket, max: 4)
+        .Text(530, 210, "Jack").Text(530, 280, "John")
+        .Entities(repairmen, StateList.Active, 625, 205, dx: 0, dy: 70, shape: ticket);
+      for (var i = 0; i < machines.Length; i++) {
+        var machine = machines[i];
+        double x = 90 + 135 * (i % 5), y = 50 + 80 * (i / 5);
+        var isBroken = recorder.Track(machine.Name, () => machine.Broken);
+        var parts = recorder.Track(machine.Name + " parts", () => machine.PartsMade);
+        scene.Draw(isBroken, value => value ? broken : working, x, y).Value(parts, x - 48, y + 36, suffix: " parts", size: 12);
+      }
+      return scene;
     }
   }
 }

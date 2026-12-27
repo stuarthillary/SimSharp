@@ -395,7 +395,14 @@ recorder.SaveHtml("replay.html", "Gas station", scene);
 
 An entity slides to its new place when it moves from one list to another. This only takes place in the replay and does not take any simulation time. If the duration matters, use a `Movement`. With `MovingEntities`, processes and items are displayed at a position that is one of their described properties.
 
-The samples [GasStationRefueling](../src/Samples/GasStationRefueling.cs) and [ForkliftTransport](../src/Samples/ForkliftTransport.cs) have a scene. Run the samples with `--replay <folder>` to create their replays.
+A shape can also depend on a value, e.g., to display whether a machine is broken:
+
+```c#
+var isBroken = recorder.Track("Machine 1", () => machine.Broken);
+scene.Draw(isBroken, value => Shape.Rectangle(100, 40, value ? "tomato" : "mediumseagreen"), x: 90, y: 50);
+```
+
+Most of the [samples](../src/Samples) have a scene. Run them with `--replay <folder>` to create their replays. Those that simulate a long time only record the beginning.
 
 #### Observing the State
 

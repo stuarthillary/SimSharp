@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using SimSharp.Visualization;
 using static SimSharp.Distributions;
 
 namespace SimSharp.Samples {
@@ -56,6 +57,7 @@ namespace SimSharp.Samples {
 
         // Start "working" and "break_machine" processes for this machine.
         Process = env.Process(Working(repairman));
+        Process.Name = name;
         env.Process(BreakMachine());
       }
 
@@ -124,7 +126,9 @@ namespace SimSharp.Samples {
       }
     }
 
-    public void Simulate(int rseed = RandomSeed) {
+    /// <param name="rseed">The seed of the random number generator.</param>
+    /// <param name="replayFile">If given, a replay of the first hours is written to this HTML file.</param>
+    public void Simulate(int rseed = RandomSeed, string replayFile = null) {
       // Setup and start the simulation
       // Create an environment and start the setup process
       var start = new DateTime(2014, 2, 1);
@@ -132,7 +136,13 @@ namespace SimSharp.Samples {
       env.Log("== Machine shop ==");
       var repairman = new PreemptiveResource(env, 1);
       var machines = Enumerable.Range(0, NumMachines).Select(x => new Machine(env, "Machine " + x, repairman)).ToArray();
-      env.Process(OtherJobs(env, repairman));
+      env.Process(OtherJobs(env, repairman)).Name = "Other jobs";
+
+      if (replayFile != null) {
+        // The processes above do not know about the replay
+        var recorder = new Recorder(env);
+        recorder.SaveHtmlAfter(env, TimeSpan.FromHours(12), replayFile, "Machine shop", CreateScene(recorder, repairman, machines));
+      }
 
       var startPerf = DateTime.UtcNow;
       // Execute!
@@ -145,6 +155,26 @@ namespace SimSharp.Samples {
         env.Log("{0} made {1} parts.", machine.Name, machine.PartsMade);
       env.Log(string.Empty);
       env.Log("Processed {0} events in {1} seconds ({2} events/s).", env.ProcessedEvents, perf.TotalSeconds, (env.ProcessedEvents / perf.TotalSeconds));
+    }
+
+    private Scene CreateScene(Recorder recorder, PreemptiveResource repairman, Machine[] machines) {
+      var working = Shape.Rectangle(100, 40, "mediumseagreen");
+      var broken = Shape.Rectangle(100, 40, "tomato");
+      var ticket = Shape.Rectangle(90, 26);
+      var repairmen = recorder.Track("Repairman", repairman);
+      var scene = new Scene(720, 300)
+        .Text(40, 210, "Waiting for repair")
+        .Entities(repairmen, StateList.Waiting, 85, 245, dx: 96, shape: ticket, max: 4)
+        .Text(530, 210, "Repairman")
+        .Entities(repairmen, StateList.Active, 575, 245, shape: ticket);
+      for (var i = 0; i < machines.Length; i++) {
+        var machine = machines[i];
+        double x = 90 + 135 * (i % 5), y = 50 + 80 * (i / 5);
+        var isBroken = recorder.Track(machine.Name, () => machine.Broken);
+        var parts = recorder.Track(machine.Name + " parts", () => machine.PartsMade);
+        scene.Draw(isBroken, value => value ? broken : working, x, y).Value(parts, x - 48, y + 36, suffix: " parts", size: 12);
+      }
+      return scene;
     }
   }
 }

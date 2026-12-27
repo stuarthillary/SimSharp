@@ -7,6 +7,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using SimSharp.Visualization;
 using static SimSharp.Distributions;
 
 namespace SimSharp.Samples {
@@ -34,7 +36,9 @@ namespace SimSharp.Samples {
       foreach (var mon in monitors) mon.Active = true;
     }
 
-    public void Simulate(int repetitions = 5) {
+    /// <param name="repetitions">The number of simulation runs.</param>
+    /// <param name="replayFile">If given, a replay of the first hours of the first run is written to this HTML file.</param>
+    public void Simulate(int repetitions = 5, string replayFile = null) {
       var lambda = 1 / OrderArrival.Mean.TotalDays;
       var mu = 1 / ProcessingTime.Mean.TotalDays;
       var rho = lambda / mu;
@@ -93,6 +97,11 @@ namespace SimSharp.Samples {
         };
 
         env.Process(Source(env, server));
+        if (i == 0 && replayFile != null) {
+          // A recorder is only valid until the environment is reset
+          var recorder = new Recorder(env);
+          recorder.SaveHtmlAfter(env, TimeSpan.FromHours(12), replayFile, "M/M/1 queueing", CreateScene(recorder, server));
+        }
         env.Process(HandleWarmup(env, TimeSpan.FromDays(32), utilization, wip, leadtime, waitingtime));
         env.Run(TimeSpan.FromDays(365));
       }
@@ -104,6 +113,18 @@ namespace SimSharp.Samples {
       env.Log(wip.Summarize(maxBins: 10, binWidth: 2));
       env.Log(leadtime.Summarize(maxBins: 10, binWidth: 5 / 1440.0));
       env.Log(waitingtime.Summarize(maxBins: 10, binWidth: 4 / 1440.0));  ;
+    }
+
+    private Scene CreateScene(Recorder recorder, Resource server) {
+      var track = recorder.Track("Server", server);
+      var queue = recorder.Track("Queue length", () => server.WaitingRequests.Count());
+      var order = Shape.Circle(15);
+      return new Scene(760, 200)
+        .Value(queue, 40, 40, "Queue: ")
+        .Entities(track, StateList.Waiting, 560, 100, dx: -42, shape: order, max: 13)
+        .Text(630, 40, "Server")
+        .Draw(Shape.Rectangle(70, 70, "none"), 655, 105)
+        .Entities(track, StateList.Active, 655, 100, shape: order);
     }
   }
 }

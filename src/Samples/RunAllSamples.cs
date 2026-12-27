@@ -45,6 +45,8 @@ namespace SimSharp.Samples {
       Console.WriteLine();
       new ProcessCommunication().Simulate();
       Console.WriteLine();
+      new DispatchWarehouse().Simulate();
+      Console.WriteLine();
       new SteelFactory().Simulate();
       Console.WriteLine();
       new MachineShopSpecialist().Simulate();

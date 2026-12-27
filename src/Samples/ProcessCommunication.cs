@@ -15,14 +15,19 @@ namespace SimSharp.Samples {
      * Process communication example
      * 
      * Covers:
-     *  - Resources: Store
+     *  - Resources: Store<T>
      * 
      * Scenario:
      *  This example shows how to interconnect simulation model elements
      *  together using :class:`~simpy.resources.store.Store` for one-to-one,
      *  asynchronous processes.
      */
-    private IEnumerable<Event> MessageGenerator(string name, Simulation env, Store outPipe) {
+    private class Message {
+      public DateTime Sent;
+      public string Text;
+    }
+
+    private IEnumerable<Event> MessageGenerator(string name, Simulation env, Store<Message> outPipe) {
       // A process which randomly generates messages.
       while (true) {
         // wait for next transmission
@@ -35,28 +40,28 @@ namespace SimSharp.Samples {
         // in the pipe first and then message_consumer gets from pipe,
         // the event.triggered will be True in the other order it will be
         // False
-        var msg = new object[] { env.Now, string.Format("{0} says hello at {1}", name, env.Now) };
+        var msg = new Message { Sent = env.Now, Text = string.Format("{0} says hello at {1}", name, env.Now) };
         outPipe.Put(msg);
       }
     }
 
 
-    private IEnumerable<Event> MessageConsumer(string name, Simulation env, Store inPipe) {
+    private IEnumerable<Event> MessageConsumer(string name, Simulation env, Store<Message> inPipe) {
       // A process which consumes messages.
       while (true) {
         // Get event for message pipe
         var get = inPipe.Get();
         yield return get;
-        var msg = (object[])get.Value;
-        if (((DateTime)msg[0]) < env.Now) {
+        var msg = get.Value;
+        if (msg.Sent < env.Now) {
           // if message was already put into pipe, then
           // message_consumer was late getting to it. Depending on what
           // is being modeled this, may, or may not have some
           // significance
-          env.Log("LATE Getting Message: at time {0}: {1} received message: {2}", env.Now, name, msg[1]);
+          env.Log("LATE Getting Message: at time {0}: {1} received message: {2}", env.Now, name, msg.Text);
         } else {
           // message_consumer is synchronized with message_generator
-          env.Log("at time {0}: {1} received message: {2}.", env.Now, name, msg[1]);
+          env.Log("at time {0}: {1} received message: {2}.", env.Now, name, msg.Text);
         }
 
         // Process does some other work, which may result in missing messages
@@ -69,7 +74,7 @@ namespace SimSharp.Samples {
       var env = new Simulation(rseed, TimeSpan.FromSeconds(1));
       env.Log("== Process communication ==");
 
-      var pipe = new Store(env);
+      var pipe = new Store<Message>(env);
       env.Process(MessageGenerator("Generator A", env, pipe));
       env.Process(MessageConsumer("Consumer A", env, pipe));
 

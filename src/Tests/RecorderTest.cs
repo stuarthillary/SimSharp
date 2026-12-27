@@ -174,6 +174,10 @@ namespace SimSharp.Tests {
     [InlineData("FilterStore", "c,a,b")]
     [InlineData("PriorityStore", "a,b,c")]
     [InlineData("Stack", "b,a,c")]
+    [InlineData("Store<T> Fifo", "c,a,b")]
+    [InlineData("Store<T> Lifo", "b,a,c")]
+    [InlineData("Store<T> Priority", "a,b,c")]
+    [InlineData("Store<T> Random", "b,c,a")]
     public void StoresListItemsInTheOrderOfRemoval(string type, string expected) {
       var env = new Simulation(TimeSpan.FromMinutes(1));
       IObservableStore store;
@@ -183,6 +187,12 @@ namespace SimSharp.Tests {
         case "Store": var s = new Store(env, 3); store = s; put = x => s.Put(x); get = s.Get; break;
         case "FilterStore": var f = new FilterStore(env, 3); store = f; put = x => f.Put(x); get = () => f.Get(); break;
         case "PriorityStore": var p = new PriorityStore(env, 3); store = p; put = x => p.Put(x, x[0]); get = p.Get; break;
+        case "Store<T> Fifo":
+        case "Store<T> Lifo":
+        case "Store<T> Priority":
+        case "Store<T> Random":
+          var policy = (QueuePolicy)Enum.Parse(typeof(QueuePolicy), type.Split(' ')[1]);
+          var q = new Store<string>(env, 3, policy, random: new FixedRandom(0.5, 0.9, 0.1, 0.0)); store = q; put = x => q.Put(x, x[0]); get = () => q.Get(); break;
         default: var t = new Stack(env, 3); store = t; put = x => t.Put(x); get = t.Get; break;
       }
       var got = new List<object>();

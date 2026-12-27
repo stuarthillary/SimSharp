@@ -23,13 +23,13 @@ namespace SimSharp {
     IEnumerable<object> StoredItems { get; }
 
     /// <summary>
-    /// The puts that are waiting for free capacity, in the order in which they were made.
+    /// The puts that are waiting for free capacity, in the order in which they are considered.
     /// </summary>
     /// <remarks>This is a read-only view of the current state, it must not be enumerated while the simulation continues.</remarks>
     IEnumerable<StorePut> WaitingPuts { get; }
 
     /// <summary>
-    /// The gets that are waiting for an item, in the order in which they were made.
+    /// The gets that are waiting for an item, in the order in which they are considered.
     /// </summary>
     /// <remarks>This is a read-only view of the current state, it must not be enumerated while the simulation continues.</remarks>
     IEnumerable<StoreGet> WaitingGets { get; }

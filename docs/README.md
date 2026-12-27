@@ -84,7 +84,7 @@ The following resources are implemented:
 
 * **Resource, PriorityResource, PreemptiveResource** - Discrete, Homogeneous, Lease
 * **ResourcePool** - Discrete, Heterogeneous, Lease
-* **Store, FilterStore, PriorityStore** - Discrete, Heterogeneous, Consume
+* **Store, Store&lt;T&gt;, FilterStore, PriorityStore** - Discrete, Heterogeneous, Consume
 * **Container** - Continuous, Homogeneous, Consume
 
 A *Resource* contains a discrete number of homogeneous entities that can be requested and which have to be released back to the resource eventually. It employs a FIFO queue to arrange requests. There exist variants in form of a *PriorityResource* and a *PreemptiveResource* to which requests with a certain priority may be made in both cases. Preemptive resources may additionally retract a processes' lease prematurely. The process that holds the lease is interrupted and has to handle the preemption or fault otherwise.
@@ -92,6 +92,17 @@ A *Resource* contains a discrete number of homogeneous entities that can be requ
 The *ResourcePool* is similar to the above Resource, but consists of identifiable entities. This type is not part of SimPy and has been introduced in Sim\#. This may be useful, for instance when modeling a pool of employees with their individual characteristics, e.g., qualifications. An entity from the resource pool may only be borrowed for some time and has to be returned. Requests to a ResourcePool may specify a filter to define the properties of the individual to be requested (e.g. some qualification).
 
 A *Store* contains a discrete set of heterogeneous items that can be added to and removed from. Stores may have a maximum capacity. A so called *FilterStore* exists to retrieve items that fulfill some criteria. Store and ResourcePool are very similar, however in a Store the item does not need to return (consume instead of lease). A *PriorityStore* exists in which items have some form of priority and they are consumed in priority order, while still each put and get operation is executed in FIFO order.
+
+A *Store&lt;T&gt;* holds items of a certain type, so that no cast is necessary. The order in which items are removed, and in which waiting gets and puts are processed, can be chosen individually: `Fifo` (default), `Lifo`, `Priority` (smaller values first) or `Random`.
+
+```csharp
+var rack = new Store<Pallet>(env, capacity: 20, itemPolicy: QueuePolicy.Lifo, getPolicy: QueuePolicy.Priority);
+var get = rack.Get(priority: 0); // is served before those with a higher value
+yield return get;
+Pallet pallet = get.Value;
+```
+
+The policy `Random` requires a random number generator, e.g., `random: new PcgRandom(42)`. A separate instance does not affect the other random numbers of the model. `Store<T>` does not support filters, use a *FilterStore* for this.
 
 A *Container* contains a continuous amount of some substance. Again, the substance may be stocked in the container and consumed.
 

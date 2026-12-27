@@ -32,6 +32,8 @@ namespace SimSharp.Samples {
         new KanbanControl().Simulate(replayFile: GetFile(nameof(KanbanControl)));
         Console.WriteLine();
         new MM1Queueing().Simulate(replayFile: GetFile(nameof(MM1Queueing)));
+        Console.WriteLine();
+        new DispatchWarehouse().Simulate(replayFile: GetFile(nameof(DispatchWarehouse)));
         return;
       }
       // Run all samples one after another

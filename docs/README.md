@@ -250,7 +250,7 @@ The bank renege sample uses a single shared resource (bank teller) that customer
 - Queueing policies and filters of a Store&lt;T&gt;
 - Comparison of several scenarios
 
-Orders with a due date wait in a store until they are picked. The sample processes the same orders with every `QueuePolicy`. The average waiting time does not depend on the policy, but the longest waiting time and the number of late orders do. Idle pickers wait in the store as well, and experienced pickers obtain the next order before temporary staff. In a second scenario, temporary staff uses a filter, because they are not allowed to pick express orders.
+Orders with a due date wait in a store until they are picked. The sample processes the same orders with every `QueuePolicy`. The average waiting time does not depend on the policy, but the longest waiting time and the number of late orders do. Idle pickers wait in the store as well, and experienced pickers obtain the next order before temporary staff. In a second scenario, temporary staff uses a filter, because they are not allowed to pick express orders. The replay shows the first hours of this scenario with the policy `Priority`.
 
 ##### [GasStationRefueling](../src/Samples/GasStationRefueling.cs)
 

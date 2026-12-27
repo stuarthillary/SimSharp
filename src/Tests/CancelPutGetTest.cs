@@ -48,6 +48,10 @@ namespace SimSharp.Tests {
             var priorityStore = new PriorityStore(Env, 1) { PutQueueLength = PutQueueLength, GetQueueLength = GetQueueLength, WIP = WIP };
             Put = () => priorityStore.Put("item"); Get = () => priorityStore.Get(); Content = () => priorityStore.Count;
             break;
+          case TypedStore:
+            var typedStore = new Store<string>(Env, 1) { PutQueueLength = PutQueueLength, GetQueueLength = GetQueueLength, WIP = WIP };
+            Put = () => typedStore.Put("item"); Get = () => typedStore.Get(); Content = () => typedStore.Count;
+            break;
           case nameof(Container): // does not have WIP
             var container = new Container(Env, 1) { PutQueueLength = PutQueueLength, GetQueueLength = GetQueueLength };
             Put = () => container.Put(1); Get = () => container.Get(1); Content = () => container.Level;
@@ -57,7 +61,8 @@ namespace SimSharp.Tests {
       }
     }
 
-    private static readonly string[] types = { nameof(Store), nameof(Stack), nameof(FilterStore), nameof(PriorityStore), nameof(Container) };
+    private const string TypedStore = "Store<T>";
+    private static readonly string[] types = { nameof(Store), TypedStore, nameof(Stack), nameof(FilterStore), nameof(PriorityStore), nameof(Container) };
     public static IEnumerable<object[]> Types() => types.Select(x => new object[] { x });
     public static IEnumerable<object[]> TypesAndPositions() => types.SelectMany(x => Enumerable.Range(0, 3).Select(p => new object[] { x, p }));
 

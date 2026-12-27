@@ -51,7 +51,8 @@ namespace SimSharp {
 
     protected void Check(Event @event) {
       if (IsTriggered || IsProcessed) {
-        ThrowLateFailure(@event);
+        if (IsPassedOn(@event)) @event.Defuse();
+        else ThrowLateFailure(@event);
         return;
       }
       FiredEvents.Add(@event);
@@ -62,6 +63,29 @@ namespace SimSharp {
       } else if (Evaluate()) {
         Succeed();
       }
+    }
+
+    /// <summary>
+    /// Whether this condition has already failed for the same reason. This happens when an event
+    /// is contained more than once, e.g., in (a | b) &amp; a.
+    /// </summary>
+    private bool IsPassedOn(Event @event) {
+      if (@event.IsOk) return false;
+      var cause = GetCause(@event);
+      return FiredEvents.Exists(x => !x.IsOk && GetCause(x) == cause);
+    }
+
+    private bool Contains(Event @event) {
+      return Events.Exists(x => x == @event || x is Condition condition && condition.Contains(@event));
+    }
+
+    private static Event GetCause(Event failed) {
+      while (failed is Condition condition) {
+        var cause = condition.FiredEvents.Find(x => !x.IsOk);
+        if (cause == null) break; // the condition itself was failed
+        failed = cause;
+      }
+      return failed;
     }
 
     public override void Process() {
@@ -76,8 +100,11 @@ namespace SimSharp {
     private bool suspended;
 
     private void Detach() {
+      var cause = HasFailed ? GetCause(this) : null;
       foreach (var @event in Events) {
         if (@event.IsProcessed) continue;
+        // the same failure is still on its way through this sub-event, see Check
+        if (cause != null && @event is Condition failing && failing.Contains(cause)) continue;
         @event.LeaveCondition(Check);
         // CollectValues is always among the callbacks of a condition
         if (@event is Condition condition && condition.IsAlive && !condition.suspended && !condition.HasCallbacksExcept(1)) {
@@ -124,8 +151,10 @@ namespace SimSharp {
     protected virtual void CollectValues(Event @event) {
       if (@event.IsOk) {
         var value = new OrderedDictionary();
-        foreach (var v in GetValues())
-          value.Add(v.Key, v.Value);
+        foreach (var v in GetValues()) {
+          // an event may be part of several sub-events, its value is the same each time
+          if (!value.Contains(v.Key)) value.Add(v.Key, v.Value);
+        }
         Value = value;
       }
     }

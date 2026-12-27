@@ -27,6 +27,7 @@ THE SOFTWARE.
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace SimSharp {
@@ -451,6 +452,14 @@ namespace SimSharp {
 
       //Now bubble formerLastNode (which is no longer the last node) up or down as appropriate
       OnNodeUpdated(formerLastNode);
+    }
+
+    /// <summary>
+    /// The items in the order in which they would be dequeued. The enumerator returns them in no particular order.
+    /// O(n log n)
+    /// </summary>
+    internal IEnumerable<TItem> InOrder() {
+      return this.OrderBy(x => x.Priority, Comparer<TPriority>.Create(_comparer)).ThenBy(x => x.InsertionIndex);
     }
 
     public IEnumerator<TItem> GetEnumerator() {
@@ -900,6 +909,14 @@ namespace SimSharp {
 
       //Now bubble formerLastNode (which is no longer the last node) up or down as appropriate
       OnNodeUpdated(formerLastNode);
+    }
+
+    /// <summary>
+    /// The items in the order in which they would be dequeued. The enumerator returns them in no particular order.
+    /// O(n log n)
+    /// </summary>
+    internal IEnumerable<TItem> InOrder() {
+      return this.OrderBy(x => x, Comparer<TItem>.Create(_comparer)).ThenBy(x => x.InsertionIndex);
     }
 
     public IEnumerator<TItem> GetEnumerator() {

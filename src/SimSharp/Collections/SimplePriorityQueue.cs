@@ -423,6 +423,17 @@ namespace SimSharp {
     }
     #endregion
 
+    /// <summary>
+    /// The items in the order in which they would be dequeued. The enumerator returns them in no particular order.
+    /// </summary>
+    internal IEnumerable<TItem> InOrder() {
+      return _queue.InOrder().Select(x => x.Data);
+    }
+
+    internal IEnumerable<KeyValuePair<TItem, TPriority>> InOrderWithPriority() {
+      return _queue.InOrder().Select(x => new KeyValuePair<TItem, TPriority>(x.Data, x.Priority));
+    }
+
     public IEnumerator<TItem> GetEnumerator() {
       return _queue.Select(x => x.Data).GetEnumerator();
     }
@@ -804,6 +815,13 @@ namespace SimSharp {
       return true;
     }
     #endregion
+
+    /// <summary>
+    /// The items in the order in which they would be dequeued. The enumerator returns them in no particular order.
+    /// </summary>
+    internal IEnumerable<TItem> InOrder() {
+      return _queue.InOrder().Select(x => x.Data);
+    }
 
     public IEnumerator<TItem> GetEnumerator() {
       return _queue.Select(x => x.Data).GetEnumerator();

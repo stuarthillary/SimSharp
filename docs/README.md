@@ -12,6 +12,7 @@ The documentation covers the following aspects:
   + [Distributions](#distributions)
 * [Monitoring](#monitoring)
   + [Reports](#reports)
+  + [Recording and Replay](#recording-and-replay)
 * [Upgrading from 3.4](#upgrading-from-34)
 
 
@@ -234,6 +235,13 @@ The bank renege sample uses a single shared resource (bank teller) that customer
 
 The gas station refueling sample uses both a discrete (fuel pump) and a continuous (tank) resource. Cars are queuing at the fuel pump and consume gasoline from the tank. When the tank runs below a certain threshold a truck is dispatched to refill it. *When*-events of resources were introduced as part of the Sim# 3.1 release (they are ported from the [desmod](https://desmod.readthedocs.io/en/latest/) package - an extension of SimPy). Note that the Sim# is a discrete event simulation kernel, thus there cannot be a continuous drain from the tank.
 
+##### [ForkliftTransport](../src/Samples/ForkliftTransport.cs)
+
+- Resources: Store, Resource
+- Positions that change continuously
+
+This model describes forklifts that transport pallets between two racks and share a charger. It shows how to describe movements and how to create an animated replay.
+
 ##### [KanbanControl](../src/Samples/KanbanControl.cs)
 
 - Usage of Monitors to track variables in user code
@@ -314,6 +322,71 @@ var report = Report.CreateBuilder(env)
   .SetPeriodicUpdate(TimeSpan.FromDays(7), withHeaders: true)
   .Build();
 ```
+
+### Recording and Replay
+
+The project `SimSharp.Visualization` is a prototype that records the state of resources over time and replays it in the browser. It can be paused, stepped and played from any point. All resources, containers and stores are supported. The processes do not need to know about the recorder, but should be given a name:
+
+```c#
+env.Process(Car(env, pumps)).Name = "Car 1";
+
+var recorder = new Recorder(env);
+recorder.Track("Pumps", pumps);
+env.Run(TimeSpan.FromHours(8));
+recorder.SaveHtml("replay.html");
+```
+
+Items of a store and resources of a `ResourcePool` are described by their `ToString` method. A different description can be given, e.g., `recorder.Track("Orders", store, x => ((Order)x).Id)`.
+
+Monitors and any other values of the model can be recorded as well:
+
+```c#
+recorder.Track("Temperature", () => furnace.Temperature);
+recorder.Track("Stock", stockMonitor);
+```
+
+Such a value is read whenever the clock is about to advance and only recorded if it has changed. For a position that changes continuously, use the type `Movement`. The model only needs to change it when a movement starts and the replay calculates the positions in between:
+
+```c#
+crane.Position = crane.Position.MoveTo(x, y, env.NowT, env.NowT + duration);
+```
+
+Properties may also belong to the processes and items that are displayed. If a process represents an object of the model, assign that object to its `Subject`:
+
+```c#
+env.Process(Drive(car)).Subject = car;
+
+recorder.Describe<Car>(x => x.FuelLevel, "Fuel"); // before the first call of Track
+```
+
+These properties are also read whenever the clock is about to advance, which is slow if thousands of entities are displayed. In that case, implement `INotifyPropertyChanged` and use `DescribeObservable` instead of `Describe`. The properties are then only read after the object has raised `PropertyChanged`. Changes that are not announced will be missing.
+
+#### Animation
+
+By default, the replay lists the contents of the tracks. A `Scene` describes a drawing in which they are displayed. The model does not need to know about it:
+
+```c#
+var pumpsTrack = recorder.Track("Pumps", pumps);
+var tankTrack = recorder.Track("Tank", tank);
+var truckTrack = recorder.Track("Truck", () => truck.Position); // a Movement
+var car = Shape.Symbol("\U0001F697", 40);
+
+var scene = new Scene(width: 600, height: 300)
+  .Text(40, 40, "Gas station")
+  .Entities(pumpsTrack, StateList.Waiting, x: 200, y: 100, dx: -60, shape: car)
+  .Entities(pumpsTrack, StateList.Active, x: 320, y: 100, dx: 0, dy: 80, shape: car)
+  .Level(tankTrack, x: 480, y: 60, width: 60, height: 150)
+  .Moving(truckTrack, Shape.Rectangle(80, 30), originX: 50, originY: 250, scale: 10);
+recorder.SaveHtml("replay.html", "Gas station", scene);
+```
+
+An entity slides to its new place when it moves from one list to another. This only takes place in the replay and does not take any simulation time. If the duration matters, use a `Movement`. With `MovingEntities`, processes and items are displayed at a position that is one of their described properties.
+
+The samples [GasStationRefueling](../src/Samples/GasStationRefueling.cs) and [ForkliftTransport](../src/Samples/ForkliftTransport.cs) have a scene. Run the samples with `--replay <folder>` to create their replays.
+
+#### Observing the State
+
+The recorder uses the state that is described by the interface `IObservableState`. Its event `Changed` tells what joined or left a list, e.g., the waiting requests. The interfaces `IObservableResource` and `IObservableStore` also provide the current lists, e.g., `WaitingRequests`. You can use these for a different visualization. In contrast to `WhenChange()`, the event `Changed` is a normal .NET event that does not add events to the simulation. The event `Simulation.ClockAdvancing` is raised before the time changes. If you derive from a resource and change its lists on your own, you have to call `OnChanged`.
 
 ## Upgrading from 3.4
 

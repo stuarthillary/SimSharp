@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SimSharp {
   /// <summary>
@@ -15,13 +16,19 @@ namespace SimSharp {
   /// Requests are processed in FIFO order.
   /// Releases are processed in FIFO order (usually no simulation time passes for a Release).
   /// </summary>
-  public class Resource {
+  public class Resource : IObservableResource {
 
     public int Capacity { get; protected set; }
 
     public int InUse { get { return Users.Count; } }
 
     public int Remaining { get { return Capacity - InUse; } }
+
+    /// <inheritdoc/>
+    public IEnumerable<Request> WaitingRequests { get { return RequestQueue.Select(x => x); } }
+
+    /// <inheritdoc/>
+    public IEnumerable<Request> ActiveRequests { get { return Users.Select(x => x); } }
 
     protected Simulation Environment { get; private set; }
 
@@ -40,6 +47,24 @@ namespace SimSharp {
     public ISampleMonitor WaitingTime { get; set; }
     public ISampleMonitor BreakOffTime { get; set; }
 
+    /// <inheritdoc/>
+    public event EventHandler<StateChange> Changed;
+
+    /// <inheritdoc/>
+    public IEnumerable<StateChange> CurrentState {
+      get {
+        return RequestQueue.Select(x => StateChange.Join(StateList.Waiting, x))
+          .Concat(Users.Select(x => StateChange.Join(StateList.Active, x)));
+      }
+    }
+
+    /// <summary>
+    /// Raises <see cref="Changed"/>. Derived classes have to call this if they change the lists on their own.
+    /// </summary>
+    protected virtual void OnChanged(StateChange change) {
+      Changed?.Invoke(this, change);
+    }
+
     public Resource(Simulation environment, int capacity = 1) {
       if (capacity <= 0) throw new ArgumentException("Capacity must > 0.", "capacity");
       Environment = environment;
@@ -56,6 +81,7 @@ namespace SimSharp {
     public virtual Request Request() {
       var request = new Request(Environment, TriggerRelease, DisposeCallback) { Resource = this };
       RequestQueue.AddLast(request);
+      OnChanged(StateChange.Join(StateList.Waiting, request));
       TriggerRequest();
       return request;
     }
@@ -114,12 +140,14 @@ namespace SimSharp {
         WaitingTime?.Add(Environment.ToDouble(Environment.NowT - request.TimeT));
         Users.Add(request);
         request.Succeed();
+        OnChanged(StateChange.Join(StateList.Active, request));
       }
     }
 
     protected virtual void DoRelease(Release release) {
       if (!Users.Remove(release.Request))
         throw new InvalidOperationException("Released request does not have a user.");
+      OnChanged(StateChange.Leave(StateList.Active, release.Request));
       LeadTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
       release.Succeed();
     }
@@ -130,6 +158,7 @@ namespace SimSharp {
         DoRequest(request);
         if (request.IsTriggered) {
           RequestQueue.RemoveFirst();
+          OnChanged(StateChange.Leave(StateList.Waiting, request));
           TriggerWhenEmpty();
           TriggerWhenChange();
         } else break;
@@ -148,6 +177,7 @@ namespace SimSharp {
         } else if (release.Request.IsAlive) {
           if (!RequestQueue.Remove(release.Request))
             throw new InvalidOperationException("Failed to cancel a request.");
+          OnChanged(StateChange.Leave(StateList.Waiting, release.Request));
           BreakOffTime?.Add(Environment.ToDouble(Environment.NowT - release.Request.TimeT));
           release.Request.IsReleased = true;
           release.Succeed();

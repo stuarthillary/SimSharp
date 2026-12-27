@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SimSharp\SimSharp.csproj" />
+    <ProjectReference Include="..\SimSharp.Visualization\SimSharp.Visualization.csproj" />
   </ItemGroup>
 
   <ItemGroup>

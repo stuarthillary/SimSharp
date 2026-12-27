@@ -5,14 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sim# replay</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --text: #1c2126; --muted: #5d6771; --line: #cfd6dd; --accent: #1f6feb; --chip: 88%; }
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --text: #1c2126; --muted: #5d6771; --line: #cfd6dd; --accent: #1f6feb; --chip: 88%;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #14181c; --card: #1e2429; --text: #e6eaee; --muted: #9ba6b1; --line: #3a444d; --accent: #58a0ff; --chip: 28%; }
+    :root { --bg: #14181c; --card: #1e2429; --text: #e6eaee; --muted: #9ba6b1; --line: #3a444d; --accent: #58a0ff; --chip: 28%;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
   main { max-width: 960px; margin: 0 auto; }
-  h1 { font-size: 22px; margin: 0 0 12px; }
+  h1 { overflow-wrap: anywhere; font-size: 22px; margin: 0 0 12px; }
   h2 { font-size: 16px; margin: 0; }
   .controls, .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -20,7 +22,7 @@
   #play { min-width: 76px; }
   #time { width: 100%; margin: 12px 0 0; accent-color: var(--accent); }
   #clock { margin-left: auto; font-variant-numeric: tabular-nums; }
-  .head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+  .head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
   .muted { color: var(--muted); }
   .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 34px; margin-top: 6px; }
   .row > .muted { width: 110px; overflow-wrap: anywhere; }
@@ -38,6 +40,28 @@
   #scene .entity { transition: transform .25s ease-in-out; }
   #scene .entity.moving { transition: none; }
   @media (prefers-reduced-motion: reduce) { #scene .entity { transition: none; } }
+  #dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 14px; margin-bottom: 14px; }
+  #dashboard:empty { display: none; }
+  #dashboard .card { margin: 0; min-width: 0; position: relative; }
+  #dashboard .single { grid-column: 1 / -1; }
+  #dashboard .wide { grid-column: 1 / -1; overflow-x: auto; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 6px; font-size: 13px; }
+  .key { display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; background: var(--color); }
+  .key.dot { width: 8px; height: 8px; border-radius: 50%; }
+  .chart { display: block; width: 100%; height: 180px; cursor: pointer; }
+  .chart text { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .chart .grid { stroke: var(--line); }
+  .chart .future { opacity: .25; }
+  .chart .series { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  .chart .samples { stroke-width: 8; stroke-linecap: round; }
+  .chart .now { stroke: var(--text); }
+  .chart .cross { stroke: var(--muted); stroke-dasharray: 3 3; }
+  .tooltip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 13px; white-space: nowrap; box-shadow: 0 2px 8px rgb(0 0 0 / .15); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 5px 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+  th { font-weight: 600; }
+  thead th { color: var(--muted); font-weight: 400; border: 0; }
+  th:first-child { text-align: left; }
   summary { cursor: pointer; margin-bottom: 14px; }
   .bar { height: 26px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .fill { height: 100%; background: var(--accent); }
@@ -57,6 +81,7 @@
     <input id="time" type="range" min="0" max="10000" step="any" value="0" aria-label="Simulation time">
   </div>
   <div class="card" id="drawing" hidden><svg id="scene" role="img"></svg></div>
+  <div id="dashboard"></div>
   <details id="details" open><summary id="summary">Details</summary><div id="tracks"></div></details>
 </main>
 <script id="recording" type="application/json">/*RECORDING*/</script>
@@ -86,8 +111,7 @@ function* allTimes() {
     for (const series of Object.values(entity.properties || {})) yield* seriesTimes(series);
 }
 const recorded = unique(allTimes());
-const start = data.tracks.length ? recorded.find(t => data.tracks.some(x => (x.values || []).some(p => p[0] === t)
-  || Object.values(x.lists || {}).some(l => l.some(y => y[1] === t)))) ?? 0 : 0;
+const start = data.start;
 const end = Math.max(data.end, start);
 const changes = recorded.filter(t => t >= start && t <= end);
 
@@ -170,17 +194,17 @@ function chips(label, list, t) {
   if (stays.length > MAX_CHIPS) e.append(element('', '+' + (stays.length - MAX_CHIPS) + ' more'));
   return e;
 }
-function card(name) {
+function card(name, parent = $('tracks')) {
   const e = element('card'), head = element('head'), title = document.createElement('h2'), status = element('muted'), body = element('');
   title.textContent = name;
   head.append(title, status);
   e.append(head, body);
-  $('tracks').append(e);
-  return { status, body };
+  parent.append(e);
+  return { status, body, root: e };
 }
 
 // The lists of a track are shared by all views
-const stateTracks = data.tracks.filter(x => x.kind !== 'Value');
+const stateTracks = data.tracks.filter(x => x.lists);
 for (const track of stateTracks) {
   track.state = {};
   for (const name of ['Active', 'Waiting', 'WaitingToPut', 'Items']) track.state[name] = new List(track.lists[name] || []);
@@ -399,7 +423,7 @@ function sceneView(scene) {
 }
 
 const views = stateTracks.map(stateView);
-const values = data.tracks.filter(x => x.kind === 'Value');
+const values = data.tracks.filter(x => !x.lists);
 if (values.length) {
   const { body } = card('Values');
   for (const track of values) {
@@ -423,6 +447,240 @@ function formatDate(t) {
   return isNaN(date) ? '' : date.toISOString().slice(0, 19).replace('T', ' ');
 }
 
+// The points of a track as pairs of time and number, which is null if there is no value
+function pointsOf(track) {
+  if (!track.lists || track.isContainer) return track.values;
+  const { joins, leaves } = track.isResource ? track.state.Active : track.state.Items, points = [[start, 0]];
+  let joined = 0, left = 0;
+  while (joined < joins.length || left < leaves.length) {
+    const t = Math.min(joins[joined]?.from ?? Infinity, leaves[left]?.to ?? Infinity);
+    while (joined < joins.length && joins[joined].from <= t) joined++;
+    while (left < leaves.length && leaves[left].to <= t) left++;
+    const last = points[points.length - 1], level = joined - left;
+    if (last[0] === t) last[1] = level; else if (last[1] !== level) points.push([t, level]);
+  }
+  return points;
+}
+// Returns a function that calculates the same statistics as the monitors of Sim# up to a certain time
+function statisticsOf(track) {
+  const points = pointsOf(track), isSamples = track.kind === 'Samples';
+  const add = (s, value, weight) => {
+    if (value === null) return s;
+    const total = s.total + weight, mean = total > 0 ? s.mean + (value - s.mean) * weight / total : value;
+    return { total, mean, squares: s.squares + (value - s.mean) * (value - mean) * weight, min: Math.min(s.min, value), max: Math.max(s.max, value) };
+  };
+  // the statistics that include a sample, or everything before a value because it is not known yet how long it lasts
+  const known = [];
+  let s = { total: 0, mean: 0, squares: 0, min: Infinity, max: -Infinity };
+  points.forEach(([t, value], i) => {
+    if (!isSamples) known.push(s);
+    s = add(s, value, isSamples ? 1 : (points[i + 1]?.[0] ?? t) - t);
+    if (isSamples) known.push(s);
+  });
+  return t => {
+    const i = lastIndex(points, t, x => x[0]);
+    if (i < 0) return null;
+    const result = isSamples ? known[i] : add(known[i], points[i][1], t - points[i][0]);
+    if (result.max === -Infinity) return null;
+    return { ...result, last: points[i][1], deviation: result.total > 0 ? Math.sqrt(result.squares / result.total) : 0 };
+  };
+}
+// small numbers, e.g., a utilization, need more digits
+const precise = x => x === null || x === undefined ? '\u2013' : Math.abs(x) >= 1 || x === 0 ? number(x) : String(Number(x.toPrecision(3)));
+
+const niceStep = x => {
+  const power = 10 ** Math.floor(Math.log10(x));
+  return [1, 2, 5, 10].map(f => f * power).find(f => f >= x * 0.999) ?? 10 * power;
+};
+const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 432000];
+const timeStep = x => x < 1 ? niceStep(x) : TIME_STEPS.find(s => s >= x) ?? 86400 * niceStep(x / 86400);
+function timeLabel(t, step, isFirst) {
+  if (step < 1) return Number(t.toPrecision(6)) + ' s';
+  const day = Math.floor(t / 86400) + 'd', s = Math.round(t) % 86400, pad = x => String(Math.floor(x)).padStart(2, '0');
+  if (step >= 86400 || (s === 0 && t > 0)) return day;
+  return (isFirst && t >= 86400 ? day + ' ' : '') + pad(s / 3600) + ':' + pad(s / 60 % 60) + (step < 60 ? ':' + pad(s % 60) : '');
+}
+
+function lineChart(root, status, chart) {
+  const series = chart.tracks.map((index, i) => {
+    const track = data.tracks[index];
+    return { track, points: pointsOf(track), isSamples: track.kind === 'Samples', color: 'var(--series-' + (i + 1) + ')' };
+  });
+  const key = s => {
+    const e = document.createElement('span');
+    e.className = s.isSamples ? 'key dot' : 'key';
+    e.style.setProperty('--color', s.color);
+    return e;
+  };
+  const currentOf = (s, t) => precise(s.points[lastIndex(s.points, t, x => x[0])]?.[1]);
+  let texts = [status];
+  if (series.length > 1) {
+    const legend = element('legend');
+    texts = series.map(s => {
+      const item = element(''), text = document.createElement('span');
+      item.append(key(s), s.track.name + ': ', text);
+      legend.append(item);
+      return text;
+    });
+    root.append(legend);
+  }
+  const plot = svg('svg', { class: 'chart', role: 'img', 'aria-label': chart.title }), tooltip = element('tooltip');
+  tooltip.hidden = true;
+  root.append(plot, tooltip);
+
+  let low = 0, high = 0;
+  for (const { points } of series) for (const [, value] of points) if (value !== null) { low = Math.min(low, value); high = Math.max(high, value); }
+  if (low === high) high = 1;
+  const isInteger = series.every(({ points }) => points.every(([, value]) => value === null || Number.isInteger(value)));
+  const step = Math.max(isInteger ? 1 : 0, niceStep((high - low) / 4));
+  low = Math.floor(low / step + 1e-9) * step;
+  high = Math.ceil(high / step - 1e-9) * step;
+  const height = 180, top = 8, bottom = height - 22, duration = end - start || 1;
+  const y = value => bottom - (value - low) / (high - low) * (bottom - top);
+  const times = unique(series.flatMap(s => s.points.map(x => x[0])));
+  let left, right, clips = [], marker, cross;
+  const x = t => left + (t - start) / duration * (right - left);
+
+  // changes within the same pixel are drawn as a single vertical line
+  function linePath(points) {
+    let path = '', isOpen = false;
+    for (let i = 0; i < points.length;) {
+      const position = x(points[i][0]);
+      let last = points[i][1], min = last, max = last;
+      i++;
+      if (last === null) {
+        if (isOpen) path += 'H' + position;
+        isOpen = false;
+        continue;
+      }
+      for (; i < points.length && points[i][1] !== null && x(points[i][0]) - position < 0.5; i++) {
+        last = points[i][1];
+        min = Math.min(min, last);
+        max = Math.max(max, last);
+      }
+      path += isOpen ? 'H' + position : 'M' + position + ' ' + y(last);
+      if (min < max) path += 'V' + y(min) + 'V' + y(max);
+      path += 'V' + y(last);
+      isOpen = true;
+    }
+    return isOpen ? path + 'H' + x(end) : path;
+  }
+  const dotPath = points => [...new Set(points.map(([t, value]) => 'M' + Math.round(x(t)) + ' ' + Math.round(y(value)) + 'h0'))].join('');
+
+  const update = t => {
+    series.forEach((s, i) => { texts[i].textContent = currentOf(s, t); });
+    if (!marker) return;
+    series.forEach((s, i) => clips[i].setAttribute('width', Math.max(0, x(t) + (s.isSamples ? 4 : 0))));
+    marker.setAttribute('x1', x(t));
+    marker.setAttribute('x2', x(t));
+  };
+  new ResizeObserver(() => {
+    const width = plot.clientWidth;
+    if (!width) return;
+    plot.replaceChildren();
+    plot.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    const ticks = [];
+    for (let i = Math.round(low / step); i <= Math.round(high / step); i++) ticks.push(i * step);
+    const labels = ticks.map(value => precise(Number(value.toPrecision(12))));
+    left = 12 + 7 * Math.max(...labels.map(text => text.length));
+    right = width - 14;
+    ticks.forEach((value, i) => plot.append(
+      svg('line', { class: 'grid', x1: left, x2: right, y1: y(value), y2: y(value) }),
+      svg('text', { x: left - 6, y: y(value) + 4, 'text-anchor': 'end' }, labels[i])));
+    const timeTick = timeStep(duration * 80 / (right - left));
+    let isFirst = true;
+    for (let i = Math.ceil(start / timeTick - 1e-9); i * timeTick <= end; i++) {
+      const text = timeLabel(i * timeTick, timeTick, isFirst), half = 3.5 * text.length;
+      isFirst = false;
+      plot.append(svg('text', { x: Math.max(half, Math.min(width - half, x(i * timeTick))), y: height - 4, 'text-anchor': 'middle' }, text));
+    }
+    clips = series.map((s, i) => {
+      const clip = svg('clipPath', { id: 'clip-' + chart.id + '-' + i }), area = svg('rect', { x: 0, y: 0, height });
+      clip.append(area);
+      const path = { d: s.isSamples ? dotPath(s.points) : linePath(s.points), class: 'series' + (s.isSamples ? ' samples' : '') };
+      const future = svg('path', { ...path, class: path.class + ' future' }), past = svg('path', { ...path, 'clip-path': 'url(#clip-' + chart.id + '-' + i + ')' });
+      if (s.isSamples && s.points.length > 300) future.style.strokeWidth = past.style.strokeWidth = 4;
+      future.style.stroke = past.style.stroke = s.color;
+      plot.append(clip, future, past);
+      return area;
+    });
+    marker = svg('line', { class: 'now', y1: top, y2: bottom });
+    cross = svg('line', { class: 'cross', y1: top, y2: bottom, visibility: 'hidden' });
+    plot.append(marker, cross);
+    update(now);
+  }).observe(plot);
+
+  // the pointer snaps to a change that is nearby
+  const timeOf = event => {
+    const t = Math.min(end, Math.max(start, start + (event.clientX - plot.getBoundingClientRect().left - left) / (right - left) * duration));
+    const i = lastIndex(times, t, x => x), near = [times[i], times[i + 1]].filter(x => x !== undefined).sort((a, b) => Math.abs(a - t) - Math.abs(b - t))[0];
+    return near !== undefined && Math.abs(x(near) - x(t)) < 8 ? near : t;
+  };
+  plot.onpointermove = event => {
+    const t = timeOf(event);
+    cross.setAttribute('x1', x(t));
+    cross.setAttribute('x2', x(t));
+    cross.setAttribute('visibility', 'visible');
+    tooltip.replaceChildren(element('muted', formatElapsed(t)), ...series.map(s => {
+      const e = element(''), value = document.createElement('strong');
+      value.textContent = currentOf(s, t);
+      e.append(key(s), value, ' ' + s.track.name);
+      return e;
+    }));
+    tooltip.hidden = false;
+    const area = root.getBoundingClientRect(), box = plot.getBoundingClientRect();
+    const isRight = x(t) > (left + right) / 2, position = box.left - area.left + x(t);
+    tooltip.style.left = isRight ? 'auto' : position + 12 + 'px';
+    tooltip.style.right = isRight ? area.width - position + 12 + 'px' : 'auto';
+    tooltip.style.top = box.top - area.top + 8 + 'px';
+  };
+  plot.onpointerleave = () => {
+    tooltip.hidden = true;
+    cross?.setAttribute('visibility', 'hidden');
+  };
+  plot.onclick = event => { setPlaying(false); show(timeOf(event)); };
+  return update;
+}
+
+function statisticsTable(root, status, { tracks }) {
+  root.classList.add('wide');
+  const table = document.createElement('table'), body = table.createTBody();
+  const heading = (row, text, scope) => {
+    const e = document.createElement('th');
+    e.textContent = text;
+    e.scope = scope;
+    row.append(e);
+  };
+  const head = table.createTHead().insertRow();
+  for (const text of ['', 'Samples', 'Observed time', 'Current', 'Mean', 'Std. dev.', 'Minimum', 'Maximum']) heading(head, text, 'col');
+  const rows = tracks.map(index => {
+    const track = data.tracks[index], row = body.insertRow();
+    heading(row, track.name, 'row');
+    const cells = Array.from({ length: 7 }, () => row.insertCell());
+    return { cells, isSamples: track.kind === 'Samples', statistics: statisticsOf(track) };
+  });
+  root.append(table);
+  return t => {
+    status.textContent = 'from ' + formatElapsed(start) + ' to ' + formatElapsed(t);
+    for (const { cells, isSamples, statistics } of rows) {
+      const s = statistics(t), none = '\u2013';
+      const texts = s ? [isSamples ? number(s.total) : none, isSamples ? none : formatElapsed(s.total), ...[s.last, s.mean, s.deviation, s.min, s.max].map(precise)]
+        : [isSamples ? '0' : none, ...Array(6).fill(none)];
+      texts.forEach((text, i) => { cells[i].textContent = text; });
+    }
+  };
+}
+
+const charts = (data.dashboard || []).map((x, id) => {
+  const { status, body, root } = card(x.title, $('dashboard'));
+  body.remove();
+  // charts are displayed in pairs, a single one uses the whole width
+  let count = 0;
+  while (data.dashboard[id - count]?.type === 'line') count++;
+  if (count % 2 === 1 && data.dashboard[id + 1]?.type !== 'line') root.classList.add('single');
+  return (x.type === 'line' ? lineChart : statisticsTable)(root, status, { ...x, id });
+});
+
 const drawScene = data.scene && sceneView(data.scene);
 $('details').open = !data.scene;
 $('summary').hidden = !data.scene;
@@ -435,6 +693,7 @@ function show(t) {
   $('clock').textContent = formatDate(now) + ' (' + formatElapsed(now) + ')';
   for (const { state } of stateTracks) for (const list of Object.values(state)) list.moveTo(now);
   if (drawScene) drawScene(now);
+  for (const update of charts) update(now);
   if ($('details').open) views.forEach(view => view(now));
 }
 function next() {

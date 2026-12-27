@@ -118,6 +118,12 @@ namespace SimSharp {
     private double variance;
 
     private bool firstSampleObserved;
+    /// <summary>
+    /// Whether a value has been observed since the monitor was created or reset.
+    /// The statistics start with the first value.
+    /// </summary>
+    public bool HasValue { get { return firstSampleObserved; } }
+
     private double area;
     private double mean;
 

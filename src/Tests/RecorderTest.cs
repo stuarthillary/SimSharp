@@ -276,7 +276,7 @@ namespace SimSharp.Tests {
       env.Process(At(env, 2, () => monitor.Increase()));
       env.Process(At(env, 3, () => monitor.UpdateTo(5)));
       env.Run();
-      Assert.Equal(new[] { (0.0, 0.0), (2, 1), (3, 5) }, track.Series.Points.Select(x => (env.ToDouble(x.Key - SimTime.Zero), x.Value)));
+      Assert.Equal(new[] { (2.0, 1.0), (3, 5) }, track.Series.Points.Select(x => (env.ToDouble(x.Key - SimTime.Zero), x.Value)));
     }
 
     private class Car {
@@ -512,6 +512,73 @@ namespace SimSharp.Tests {
       Assert.Contains("{\"type\":\"drawValue\",\"x\":3,\"y\":4,\"track\":0,\"shapes\":["
         + "{\"kind\":\"circle\",\"width\":2,\"height\":2,\"color\":\"green\",\"label\":true},"
         + "{\"kind\":\"circle\",\"width\":2,\"height\":2,\"color\":\"red\",\"label\":true}],\"states\":[0,1,0,-1]}", GetHtml(recorder, scene));
+    }
+
+    [Fact]
+    public void SamplesAreAllRecorded() {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var recorder = new Recorder(env);
+      var monitor = new SampleMonitor();
+      monitor.Add(7); // before the recording
+      var track = recorder.Track("samples", monitor);
+      IEnumerable<Event> Add() {
+        monitor.Add(1);
+        monitor.Add(1);
+        yield return env.TimeoutD(2);
+        monitor.Add(1);
+        monitor.Active = false;
+        monitor.Add(5);
+      }
+      env.Process(Add());
+      env.Run();
+      Assert.Equal(new[] { (0.0, 1.0), (0, 1), (2, 1) }, track.Samples.Select(x => (env.ToDouble(x.Key - SimTime.Zero), x.Value)));
+      Assert.Contains("\"kind\":\"Samples\",\"values\":[[0,1],[0,1],[2,1]]", GetHtml(recorder, null));
+    }
+
+    [Fact]
+    public void TimeSeriesIsOnlyRecordedWhenObserved() {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      var recorder = new Recorder(env);
+      var monitor = new TimeSeriesMonitor(env);
+      var track = recorder.Track("monitor", monitor);
+      Assert.False(monitor.HasValue);
+      IEnumerable<Event> Change() {
+        yield return env.TimeoutD(1);
+        monitor.UpdateTo(0);
+        yield return env.TimeoutD(1);
+        monitor.UpdateTo(3);
+        yield return env.TimeoutD(1);
+        monitor.Active = false;
+        yield return env.TimeoutD(1);
+        monitor.UpdateTo(4);
+        monitor.Active = true;
+      }
+      env.Process(Change());
+      env.Run();
+      Assert.True(monitor.HasValue);
+      Assert.Equal(new[] { (1.0, 0.0), (2, 3), (3, double.NaN), (4, 4) }, track.Series.Points.Select(x => (env.ToDouble(x.Key - SimTime.Zero), x.Value)));
+      Assert.Contains("\"values\":[[1,0],[2,3],[3,null],[4,4]]", GetHtml(recorder, null));
+      monitor.Reset();
+      Assert.False(monitor.HasValue);
+    }
+
+    [Fact]
+    public void DashboardRefersToTracks() {
+      var env = new Simulation(TimeSpan.FromSeconds(1));
+      env.RunD(5);
+      var recorder = new Recorder(env);
+      var text = recorder.Track("text", () => "x");
+      var number = recorder.Track("number", () => (int?)1);
+      var store = recorder.Track("store", new Store(env));
+      var dashboard = new Dashboard().Line("<a>", number, store).Table("b", store);
+      var writer = new StringWriter();
+      recorder.WriteHtml(writer, dashboard: dashboard);
+      Assert.Contains("\"dashboard\":[{\"type\":\"line\",\"title\":\"\\u003ca\\u003e\",\"tracks\":[1,2]},{\"type\":\"table\",\"title\":\"b\",\"tracks\":[2]}]", writer.ToString());
+      Assert.Contains("\"start\":5,", writer.ToString());
+      Assert.Throws<ArgumentException>(() => dashboard.Line("text", text));
+      Assert.Throws<ArgumentException>(() => dashboard.Table("nothing"));
+      Assert.Throws<ArgumentException>(() => dashboard.Line("too many", store, store, store, store, store));
+      Assert.Throws<ArgumentException>(() => new Recorder(env).WriteHtml(new StringWriter(), dashboard: dashboard));
     }
 
     [Fact]

@@ -55,6 +55,11 @@ namespace SimSharp.Visualization {
 
     internal Simulation Environment { get { return env; } }
 
+    /// <summary>
+    /// The time at which the first track was added.
+    /// </summary>
+    internal SimTime StartTime { get; private set; }
+
     public Recorder(Simulation env) {
       this.env = env ?? throw new ArgumentNullException(nameof(env));
       lastTime = env.NowT;
@@ -211,7 +216,22 @@ namespace SimSharp.Visualization {
     }
 
     /// <summary>
-    /// Records the last value of a monitor whenever it is updated. Updates are ignored while it is not active.
+    /// Records every sample that is added to a monitor from now on.
+    /// </summary>
+    /// <param name="name">The unique name under which the monitor is displayed.</param>
+    /// <param name="monitor">The monitor, it must belong to the simulation of this recorder.</param>
+    public SampleTrack Track(string name, ISampleMonitor monitor) {
+      if (monitor == null) throw new ArgumentNullException(nameof(monitor));
+      var track = new SampleTrack(name);
+      AddTrack(track);
+      void OnUpdated(object sender, EventArgs e) => track.Add(GetTime(), monitor.Last);
+      monitor.Updated += OnUpdated;
+      unsubscribe.Add(() => monitor.Updated -= OnUpdated);
+      return track;
+    }
+
+    /// <summary>
+    /// Records the value of a monitor whenever it is updated. There is no value while it is not active.
     /// </summary>
     /// <param name="name">The unique name under which the monitor is displayed.</param>
     /// <param name="monitor">The monitor, it must belong to the simulation of this recorder.</param>
@@ -219,8 +239,9 @@ namespace SimSharp.Visualization {
       if (monitor == null) throw new ArgumentNullException(nameof(monitor));
       var track = new ValueTrack<double>(name);
       AddTrack(track);
-      void OnUpdated(object sender, EventArgs e) => track.Series.Record(GetTime(), monitor.Last);
-      track.Series.Record(GetTime(), monitor.Last);
+      void OnUpdated(object sender, EventArgs e) => track.Series.Record(GetTime(), monitor.Active ? monitor.Last : double.NaN);
+      // the statistics of the monitor also start with the first value
+      if (!(monitor is TimeSeriesMonitor timeSeries) || timeSeries.HasValue) OnUpdated(monitor, EventArgs.Empty);
       monitor.Updated += OnUpdated;
       unsubscribe.Add(() => monitor.Updated -= OnUpdated);
       return track;
@@ -297,6 +318,7 @@ namespace SimSharp.Visualization {
     #endregion
 
     private void AddTrack(Track track) {
+      if (tracks.Count == 0) StartTime = GetTime();
       if (string.IsNullOrEmpty(track.Name)) throw new ArgumentException("A name is required.", "name");
       if (tracks.Any(x => x.Name == track.Name)) throw new ArgumentException("There is already a track with the name " + track.Name + ".", "name");
       tracks.Add(track);
@@ -315,9 +337,11 @@ namespace SimSharp.Visualization {
     /// <param name="path">The file to write, an existing file is overwritten.</param>
     /// <param name="title">The title of the page.</param>
     /// <param name="scene">A drawing of the model. If it is not given, only the contents of the tracks are listed.</param>
-    public void SaveHtml(string path, string title = "Sim# replay", Scene scene = null) {
+    /// <param name="dashboard">Charts and tables that are displayed below the drawing.</param>
+    public void SaveHtml(string path, string title = "Sim# replay", Scene scene = null, Dashboard dashboard = null) {
       scene?.Validate(tracks); // before the file is overwritten
-      using (var writer = new StreamWriter(path)) WriteHtml(writer, title, scene);
+      dashboard?.Validate(tracks);
+      using (var writer = new StreamWriter(path)) WriteHtml(writer, title, scene, dashboard);
     }
 
     /// <summary>
@@ -326,11 +350,13 @@ namespace SimSharp.Visualization {
     /// <param name="writer">The target.</param>
     /// <param name="title">The title of the page.</param>
     /// <param name="scene">A drawing of the model. If it is not given, only the contents of the tracks are listed.</param>
-    public void WriteHtml(TextWriter writer, string title = "Sim# replay", Scene scene = null) {
+    /// <param name="dashboard">Charts and tables that are displayed below the drawing.</param>
+    public void WriteHtml(TextWriter writer, string title = "Sim# replay", Scene scene = null, Dashboard dashboard = null) {
       if (writer == null) throw new ArgumentNullException(nameof(writer));
       scene?.Validate(tracks);
+      dashboard?.Validate(tracks);
       Update();
-      HtmlPlayer.Write(writer, this, title, scene);
+      HtmlPlayer.Write(writer, this, title, scene, dashboard);
     }
 
     /// <summary>

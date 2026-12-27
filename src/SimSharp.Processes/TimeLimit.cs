@@ -10,9 +10,14 @@ using System.Collections.Generic;
 
 namespace SimSharp.Processes {
   /// <summary>
+  /// The cause of an interrupt by which a flow stops an entity on purpose, this is not a failure.
+  /// </summary>
+  internal interface ICancellation { }
+
+  /// <summary>
   /// The cause of the interrupt when the time limit of an entity is reached.
   /// </summary>
-  public sealed class TimeLimitReached {
+  public sealed class TimeLimitReached : ICancellation {
     internal TimeLimitReached() { }
   }
 

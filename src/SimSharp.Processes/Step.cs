@@ -108,7 +108,7 @@ namespace SimSharp.Processes {
     }
 
     private protected void Exit(T entity, FlowContext context, SimTime start) {
-      if (context.HasLeft || context.IsInterrupted && context.Process.Value is TimeLimitReached) {
+      if (context.HasLeft || context.IsInterrupted && context.Process.Value is ICancellation) {
         Left?.Invoke(entity, context);
       } else if (context.IsInterrupted) {
         Failed?.Invoke(entity, context);

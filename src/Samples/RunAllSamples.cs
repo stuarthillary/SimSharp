@@ -61,6 +61,8 @@ namespace SimSharp.Samples {
       Console.WriteLine();
       new RepairShopFlow().Simulate();
       Console.WriteLine();
+      new BicycleFactoryFlow().Simulate();
+      Console.WriteLine();
       new PseudoRealtimeSample().Simulate();
     }
   }

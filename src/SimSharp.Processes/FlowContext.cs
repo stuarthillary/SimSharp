@@ -153,6 +153,23 @@ namespace SimSharp.Processes {
     }
 
     /// <summary>
+    /// Waits for an event. If attached resources are lost in the meantime, they are requested again.
+    /// </summary>
+    /// <remarks>
+    /// If <see cref="IsInterrupted"/> is true afterwards, the event has failed or the entity was interrupted for another reason.
+    /// </remarks>
+    public IEnumerable<Event> WaitFor(Event @event) {
+      while (true) {
+        yield return @event;
+        if (!IsInterrupted) yield break;
+        if (@event.IsProcessed && !@event.IsOk || !HandlePreemption()) yield break;
+        foreach (var x in Reattach()) yield return x;
+        if (IsInterrupted) yield break;
+        // The event is yielded again even if it was processed, because it might have failed
+      }
+    }
+
+    /// <summary>
     /// Requests the resources again that were lost, and returns the first request to wait for.
     /// </summary>
     internal Request GetPendingRequest() {

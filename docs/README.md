@@ -159,6 +159,8 @@ An entity that is interrupted fails, unless the reason is that it has lost a *Pr
 flow.Attach(technician, priority: x => x.IsUrgent ? 0 : 1, preempt: true, whenPreempted: PreemptionPolicy.Resume);
 ```
 
+`Restart` only affects delays. If the entity is waiting in a queue, for items, a batch, or parallel steps, these go on while the resource is lost, and the entity continues when it has got it back.
+
 Other resources are kept while waiting for the lost one. As with handwritten processes, this may lead to a deadlock when entities wait for each other.
 
 #### Routing Entities
@@ -190,7 +192,7 @@ flow.Within(TimeSpan.Zero, x => x.Attach(waitingRoom)) // a Resource with a capa
   .Attach(counter).Detach(waitingRoom);
 ```
 
-`Leave(condition)` lets entities leave at a certain point. An entity that leaves does not fail, its process succeeds. When it leaves, it also leaves all flows that the current one is part of.
+`Leave(condition)` lets entities leave at a certain point. An entity that leaves does not fail, its process succeeds. When it leaves, it also leaves all flows that the current one is part of, except for [parallel steps](#batches-parallel-steps-and-assembly).
 
 #### Queues
 
@@ -202,6 +204,34 @@ flow.Queue(orders, priority: x => x.Urgency, whenFull: x => x.Do(order => order.
 ```
 
 If the store is full, entities leave after doing the steps of `whenFull`. Without it, they wait until there is space. Entities that give up while they are in the store are removed by a get, thus the monitors of the store include them.
+
+#### Batches, Parallel Steps, and Assembly
+
+`InBatches` collects entities, which then move through some steps as a single entity. Afterwards, they continue individually. An incomplete batch starts when its first entity has waited for `maxWait`; without it, entities wait until the batch is complete.
+
+```csharp
+flow.InBatches(size: 20, maxWait: TimeSpan.FromMinutes(30),
+  batch => batch.Attach(oven).Delay(BakingTime).Detach(oven));
+```
+
+The batch attaches resources on its own, while its members keep theirs. A member that is interrupted or gives up drops out. If the batch has already started, it continues with the others, even if none is left, and still contains that member. If the batch fails or leaves, its members do the same.
+
+`InParallel` does several steps at the same time. The entity continues when all of them are completed, or after the first one with `Join.First`, which cancels the others:
+
+```csharp
+flow.InParallel(bloodTest, xRay);
+flow.InParallel(Join.First, courier1, courier2);
+```
+
+The branches use the same entity object. Each of them releases its resources at the end and cannot detach those that were attached before. If a branch fails, the others are cancelled and the entity fails. In contrast to other steps, an entity that leaves in a branch only ends that branch.
+
+`Take` obtains items from a `Store<T>`, e.g., to assemble them. The items may be entities of another flow that ends with `Queue`:
+
+```csharp
+flow.Take(wheels, 2, (bicycle, parts) => bicycle.Wheels = parts);
+```
+
+An entity that gives up before it has obtained all items puts them back into the store. They are treated like new ones, i.e., they are the last in a FIFO store. If the items come from another flow, that one has already continued with the steps after `Queue`, which are not undone. If the store uses priorities, `itemPriority` defines those of the returned items.
 
 #### Observing Steps
 
@@ -224,7 +254,7 @@ IEnumerable<Event> Refuel(Truck truck, FlowContext context) {
 flow.Then(Refuel);
 ```
 
-If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts. The time limits of `Within` are interrupts as well, their cause is of type `TimeLimitReached` and must not be handled. With `context.Leave()` the entity leaves the flow, the method should end right after it.
+If such a method does not react to an interrupt, the entity fails. It may call `context.HandlePreemption()` and yield the events of `context.Reattach()` to get lost resources back, or `context.Process.HandleFault()` to handle other interrupts. While waiting for an event, `context.WaitFor(event)` does this automatically if its events are yielded. The time limits of `Within` and the cancellation of parallel steps are interrupts as well. Their causes are of type `TimeLimitReached` and `BranchCancelled` and must not be handled. With `context.Leave()` the entity leaves the flow, the method should end right after it.
 
 ### Environments
 
@@ -404,6 +434,12 @@ These model describe a two-step production. The first step may be blocked by the
 * Repeating steps and leaving early
 
 In this model devices are repaired by technicians and occupy a workbench in the meantime. Urgent repairs interrupt others, which are continued later. Some repairs have to be repeated and some customers leave because they have to wait for too long.
+
+##### [BicycleFactoryFlow](../src/Samples/BicycleFactoryFlow.cs)
+
+* Batches, parallel steps, and assembly with a flow
+
+In this model painted frames are dried in batches and assembled with wheels, which are produced separately. The inspection and the preparation of the documents happen at the same time.
 
 ##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 

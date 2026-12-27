@@ -44,13 +44,7 @@ namespace SimSharp.Processes {
 
       var ticket = tickets.Put(entity, priority?.Invoke(entity) ?? 1, new Event(context.Environment));
       try {
-        while (!ticket.Taken.IsProcessed) {
-          yield return ticket.Taken;
-          if (!context.IsInterrupted) continue;
-          if (!context.HandlePreemption()) yield break;
-          foreach (var @event in context.Reattach()) yield return @event;
-          if (context.IsInterrupted) yield break;
-        }
+        foreach (var @event in context.WaitFor(ticket.Taken)) yield return @event;
       } finally {
         if (!ticket.Taken.IsTriggered) tickets.Remove(ticket, entity);
       }

@@ -120,6 +120,48 @@ namespace SimSharp.Processes {
     /// <param name="whenFull">Adds what an entity does before it leaves, because the store is full, to a new flow. If this is null, entities wait until there is space.</param>
     public Flow<T> Queue(Store<T> store, Func<T, double> priority = null, Action<Flow<T>> whenFull = null) => Then(new QueueStep<T>(store, priority, BuildOptional(whenFull)));
 
+    /// <summary>
+    /// Collects entities into batches, which move through the steps as a single entity. Afterwards, the
+    /// members of the batch continue individually.
+    /// </summary>
+    /// <param name="size">The number of entities in a batch.</param>
+    /// <param name="steps">Adds the steps of the batch to a new flow.</param>
+    public Flow<T> InBatches(int size, Action<Flow<IReadOnlyList<T>>> steps) => Then(new BatchStep<T>(size, Flow<IReadOnlyList<T>>.Build(steps)));
+    /// <inheritdoc cref="InBatches(int, Action{Flow{IReadOnlyList{T}}})"/>
+    /// <param name="maxWait">The time after which an incomplete batch starts, since its first entity has arrived.</param>
+    public Flow<T> InBatches(int size, TimeSpan maxWait, Action<Flow<IReadOnlyList<T>>> steps) => Then(new BatchStep<T>(size, Flow<IReadOnlyList<T>>.Build(steps), maxWait));
+
+    /// <summary>
+    /// Does several steps at the same time and waits until all of them are completed.
+    /// </summary>
+    public Flow<T> InParallel(params Step<T>[] branches) => InParallel(Join.All, branches);
+    /// <summary>
+    /// Does several steps at the same time.
+    /// </summary>
+    /// <param name="join">Which steps have to be completed before the entity continues.</param>
+    /// <param name="branches">The steps, which usually are flows.</param>
+    public Flow<T> InParallel(Join join, params Step<T>[] branches) => Then(new ParallelStep<T>(join, branches));
+
+    /// <summary>
+    /// Takes an item from the store.
+    /// </summary>
+    /// <param name="use">Is called when the item was obtained.</param>
+    /// <param name="filter">Whether an entity can use a certain item, defaults to all.</param>
+    /// <param name="itemPriority">The priority with which an item is returned if the entity gives up, if the store uses <see cref="QueuePolicy.Priority"/>.</param>
+    public Flow<T> Take<TItem>(Store<TItem> store, Action<T, TItem> use, Func<T, TItem, bool> filter = null, Func<TItem, double> itemPriority = null) {
+      if (use == null) throw new ArgumentNullException(nameof(use));
+      return Take(store, 1, (entity, items) => use(entity, items[0]), filter, itemPriority);
+    }
+    /// <summary>
+    /// Takes several items from the store.
+    /// </summary>
+    /// <param name="count">The number of items.</param>
+    /// <param name="use">Is called when all items were obtained.</param>
+    /// <param name="filter">Whether an entity can use a certain item, defaults to all.</param>
+    /// <param name="itemPriority">The priority with which items are returned if the entity gives up, if the store uses <see cref="QueuePolicy.Priority"/>.</param>
+    public Flow<T> Take<TItem>(Store<TItem> store, int count, Action<T, IReadOnlyList<TItem>> use, Func<T, TItem, bool> filter = null, Func<TItem, double> itemPriority = null)
+      => Then(new TakeStep<T, TItem>(store, count, use, filter, itemPriority));
+
     private static Flow<T> Build(Action<Flow<T>> steps) {
       if (steps == null) throw new ArgumentNullException(nameof(steps));
       var flow = new Flow<T>();
@@ -133,8 +175,10 @@ namespace SimSharp.Processes {
     /// Creates a process in which the entity moves through this flow. The entity is the <see cref="Process.Subject"/>.
     /// </summary>
     /// <returns>The process, which can be waited for. It fails if the entity fails.</returns>
-    public Process Start(Simulation env, T entity) {
-      var process = env.Process(Pass(env, entity));
+    public Process Start(Simulation env, T entity) => Start(env, entity, null);
+
+    internal Process Start(Simulation env, T entity, FlowOutcome outcome) {
+      var process = env.Process(Pass(env, entity, outcome));
       process.Subject = entity;
       return process;
     }
@@ -168,8 +212,9 @@ namespace SimSharp.Processes {
       return env.Process(Source());
     }
 
-    private IEnumerable<Event> Pass(Simulation env, T entity) {
+    private IEnumerable<Event> Pass(Simulation env, T entity, FlowOutcome outcome) {
       var context = new FlowContext(env, env.ActiveProcess);
+      if (outcome != null) outcome.Context = context;
       try {
         // The same as Execute(entity, context), but with one iterator less for every entity
         try {

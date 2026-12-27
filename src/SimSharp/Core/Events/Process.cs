@@ -158,7 +158,10 @@ namespace SimSharp {
             // if we move next, but IsOk is still false
             if (!IsOk) throw new InvalidOperationException("The process did not react to being faulted.");
             // otherwise HandleFault was called and the fault was handled
-            if (ProceedToEvent()) break;
+            if (!ProceedToEvent()) {
+              @event = target;
+              continue;
+            } else break;
           } else if (!IsTriggered) {
             if (!IsOk) Fail(@event.Value);
             else Succeed(@event.Value);

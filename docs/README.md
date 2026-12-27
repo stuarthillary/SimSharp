@@ -466,6 +466,7 @@ Models may also produce different results if they
 * choose elements without repetition, e.g., with `RandChoiceNoRepetition`. The first elements were always chosen.
 * have more than 1024 pending events. Events with the same time and priority could be processed in the wrong order.
 * interrupt a process several times at the same time, or before it has started. A process now always starts normally and is interrupted at its first `yield`. Call `HandleFault` after it instead of before.
+* handle a fault and then yield an event that has already been processed. The process now continues with the outcome of that event. Previously, the same fault was delivered again.
 * use `Preempted.UsageSince`. This is now the time at which the resource was granted instead of requested.
 * read the `Mean` or `StdDev` of `UniformDiscrete`, or the `StdDev` of `Exponential` or `ExponentialTime`. The samples were not affected.
 

@@ -18,6 +18,15 @@
     <ProjectReference Include="..\SimSharp.Visualization\SimSharp.Visualization.csproj" />
   </ItemGroup>
 
+  <!-- Models are not available for .NET Framework -->
+  <ItemGroup Condition="'$(TargetFramework)' == '$(AppTargetFramework)'">
+    <ProjectReference Include="..\SimSharp.Models\SimSharp.Models.csproj" />
+    <None Include="..\Samples\Models\*.json" LinkBase="Models" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != '$(AppTargetFramework)'">
+    <Compile Remove="ModelTest.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

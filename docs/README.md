@@ -7,6 +7,7 @@ The documentation covers the following aspects:
   + [Processes](#processes)
   + [Resources](#resources)
   + [Flows](#flows)
+  + [Models as Files](#models-as-files)
   + [Samples](#samples)
   + [Environments](#environments)
   + [Simulation Time](#simulation-time)
@@ -363,6 +364,72 @@ Samples may be rounded to 0 ticks, which is not changed by `Timeout`. Use `POS` 
 
 The random number generators of Sim# create 2^32 different values. Thus, if a distribution covers more ticks than that, not every tick can be sampled.
 
+### Models as Files
+
+> This is a prototype, the project SimSharp.Models is not published yet and requires .NET 10.
+
+A simple model can be described by data instead of code, so that it can be saved, loaded, and edited by other tools. `SimulationModel` is a graph of nodes, which entities follow from a source to an exit. It is saved as JSON:
+
+```csharp
+var model = SimulationModel.Load("Workshop.json");
+var run = ModelRun.Create(model);
+run.Run();
+Console.WriteLine(run.TimeInSystem.Mean); // in the time unit of the model
+```
+
+The nodes are `source`, `machine`, `delay`, `branch`, and `exit`. Machines may break down, and a repair may require a resource that is shared by several machines:
+
+```json
+{
+  "type": "machine",
+  "id": "mill",
+  "processing": { "type": "triangular", "min": 4, "mode": 6, "max": 11 },
+  "breakdown": {
+    "timeToFailure": { "type": "exponential", "mean": 600 },
+    "repairTime": { "type": "logNormal", "mean": 45, "standardDeviation": 30 },
+    "repairedBy": "technician",
+    "whenInterrupted": "resume"
+  }
+}
+```
+
+The positions of the elements are saved in `layout` and do not affect the simulation. A model may be incomplete while it is edited: `ModelValidator.Validate` returns all problems with the id of the element, and `ModelRun.Create` throws a `ModelValidationException` if there are any. See [Workshop.json](../src/Samples/Models/Workshop.json) for a complete model.
+
+#### Editing and Playing a Model
+
+SimSharp.Studio is an editor for these files that runs in the browser. It is only available on the same computer:
+
+```
+dotnet run --project src/SimSharp.Studio -- --model Workshop.json
+```
+
+Then open http://localhost:5180, or choose another port with `--port`. Without `--model`, an example is displayed.
+
+* Drag elements from the list on the left onto the canvas. To connect them, drag from the circle of an element to the next one. Drag from a resource to a machine that it should repair.
+* The settings of the selected element or connection are on the right. If nothing is selected, these are the settings of the model and the run. `Delete` removes the selection, `Ctrl+Z` undoes a change.
+* Drag the background to move the view and use the mouse wheel to zoom.
+* Everything that prevents a simulation is listed on the right and marked on the canvas. Incomplete models can be saved as well.
+* *Save* writes the file that was given by `--model`, which does not have to exist before. Files that were opened on the page can only be downloaded. Comments in a file are lost.
+
+*Run* plays the model in the same drawing. It can be paused, continued until the next change, and played at different speeds. The time either passes steadily, or the periods in which nothing changes are skipped.
+
+The settings can also be changed while the model plays or is paused, e.g., to see what a second technician would do. The run continues with them immediately, and *Restart* uses them from the beginning:
+
+* What has already begun keeps its duration, e.g., an entity that is processed. The time until the next arrival or breakdown starts again if its distribution is changed.
+* If a capacity is reduced, nobody is interrupted. For some time, there may be more in use than available.
+* If a setting is not valid, the run continues with the previous ones until it is corrected.
+* Elements and connections, the time unit, the warm-up and the seed can only be changed after going *Back to editing*. Changes that were made during the run remain, and can be undone there.
+
+To play a model in another application, use `LiveRun`, which simulates in slices and returns the states that have changed. The results do not depend on how a run is divided:
+
+```csharp
+var live = new LiveRun(model);
+foreach (var state in live.AdvanceTo(60)) // or Step() until the next change
+  Console.WriteLine($"{state.Time}: {state.Active} active and {state.Waiting} waiting at {state.Id}");
+```
+
+`ChangeSettings` of `LiveRun` and `ModelRun` continues with the settings of a changed model.
+
 ### Samples
 
 Processes that interact with common resources may create highly dynamic behavior which may not be analytically tractable and thus have to be simulated. Sim# includes a number of samples that, while being easy to understand and simple, show how to model certain processes such as preemption, interruption, handover of resource requests and more. A short summary of the provided samples together with the highlights are given in the following:
@@ -458,6 +525,12 @@ In this model lots of wafers visit the same tools once for each layer. The tools
 * Parallel steps, time limits, and a store with a limited capacity between two flows
 
 In this model ships are towed to a berth, where a crane unloads their containers while some of them are refueled. Trucks carry the containers away. When a crane breaks down, the ship has to stay at its berth and others have to wait. Ships that would have to wait for too long use a different port. It shows how much delay a single unreliable crane causes, and compares faster repairs with a better crane. The replay shows the first two days with the unreliable crane.
+
+##### [WorkshopModel](../src/Samples/WorkshopModel.cs)
+
+* Loading a model from a [file](../src/Samples/Models/Workshop.json)
+
+In this model parts are milled and polished, and some have to be polished again. The machines break down and share one technician.
 
 ##### [PseudoRealtimeSample](../src/Samples/PseudoRealtimeSample.cs)
 

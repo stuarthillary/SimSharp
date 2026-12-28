@@ -71,6 +71,8 @@ namespace SimSharp.Samples {
       Console.WriteLine();
       new ContainerPortFlow().Simulate();
       Console.WriteLine();
+      new WorkshopModel().Simulate();
+      Console.WriteLine();
       new PseudoRealtimeSample().Simulate();
     }
   }

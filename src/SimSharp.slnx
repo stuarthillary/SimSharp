@@ -8,7 +8,9 @@
   <Project Path="Benchmark/Benchmark.csproj" />
   <Project Path="Samples/Samples.csproj" />
   <Project Path="SimSharp/SimSharp.csproj" />
+  <Project Path="SimSharp.Models/SimSharp.Models.csproj" />
   <Project Path="SimSharp.Processes/SimSharp.Processes.csproj" />
   <Project Path="SimSharp.Visualization/SimSharp.Visualization.csproj" />
+  <Project Path="SimSharp.Studio/SimSharp.Studio.csproj" />
   <Project Path="Tests/Tests.csproj" />
 </Solution>

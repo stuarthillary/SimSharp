@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Only for applications, .NET Standard would require a package for JSON -->
+    <TargetFramework>$(AppTargetFramework)</TargetFramework>
+    <SignAssembly>True</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\SimSharp\SimSharp.snk</AssemblyOriginatorKeyFile>
+    <Version>0.1.0</Version>
+    <Product>Sim# (Models)</Product>
+    <Description>Loads, saves and runs Sim# models that are described by data instead of code.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- This is a prototype, it is not published yet -->
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SimSharp\SimSharp.csproj" />
+    <ProjectReference Include="..\SimSharp.Processes\SimSharp.Processes.csproj" />
+  </ItemGroup>
+
+</Project>

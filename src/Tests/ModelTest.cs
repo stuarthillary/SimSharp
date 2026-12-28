@@ -521,6 +521,218 @@ namespace SimSharp.Tests {
     }
     #endregion
 
+    #region Resources of entities
+    private static SeizeNode Seize(string id, string resource) => new SeizeNode { Id = id, Resource = resource };
+    private static ReleaseNode Release(string id, string resource) => new ReleaseNode { Id = id, Resource = resource };
+    private static DelayNode Delay(string id, double duration) => new DelayNode { Id = id, Duration = Constant(duration) };
+
+    private static SimulationModel AddResources(SimulationModel model, params string[] ids) {
+      model.Resources.AddRange(ids.Select(x => new ModelResource { Id = x }));
+      return model;
+    }
+
+    [Fact]
+    public void RepairShopIsIdenticalToAHandwrittenModel() {
+      TimeSpan Minutes(double x) => TimeSpan.FromMinutes(x);
+      var env = new Simulation(42, Minutes(1)) { ThrowOnUnhandledFailure = true };
+      var expected = new List<double>();
+      // in contrast to the sample, urgent devices also obtain a bench first
+      var benches = new PriorityResource(env, 6) { Utilization = new TimeSeriesMonitor(env, 0) };
+      var technicians = new PreemptiveResource(env, 2) { Utilization = new TimeSeriesMonitor(env, 0) };
+      var isRepaired = new EmpiricalNonUniform<bool>(new[] { true, false }, new[] { 9.0, 1.0 });
+      var lost = 0;
+      var shop = new Flow<(Part Part, double Priority)>()
+        .Within(UNIF(Minutes(60), Minutes(180)), x => x.Attach(benches, d => d.Priority))
+        .Delay(TRI(Minutes(2), Minutes(10), Minutes(6)))
+        .RepeatWhile(x => !x.Part.IsDone, x => x
+          .Attach(technicians, d => d.Priority, preempt: true, whenPreempted: PreemptionPolicy.Resume)
+          .Delay(EXP(Minutes(30)))
+          .Detach(technicians)
+          .Do(d => d.Part.IsDone = env.Rand(isRepaired)))
+        .Detach(benches)
+        .Do(_ => expected.Add(env.NowD));
+      shop.Left += (_, __) => lost++;
+      shop.Create(env, EXP(Minutes(25)), () => (new Part(), 1));
+      shop.Create(env, EXP(Minutes(100)), () => (new Part(), 0));
+      env.Run(Minutes(144000));
+
+      var model = SimulationModel.Load(Path.Combine(AppContext.BaseDirectory, "Models", "RepairShop.json"));
+      var live = new LiveRun(model);
+      var actual = new List<double>();
+      live.Run.GetStep("out").Exited += (_, __) => actual.Add(live.Run.Environment.NowD);
+      var gaveUp = 0;
+      while (!live.Run.IsFinished)
+        foreach (var x in live.AdvanceTo(live.Run.Now + 1000)) if (x.Id == "bench") gaveUp = x.GaveUp;
+      Assert.True(expected.Count > 5000);
+      Assert.Equal(expected, actual);
+      Assert.True(lost > 100);
+      Assert.Equal(lost, gaveUp);
+      Assert.Equal(((INumericMonitor)benches.Utilization).Mean, ((INumericMonitor)live.Run.Resources["benches"].Utilization).Mean, 9);
+      Assert.Equal(((INumericMonitor)technicians.Utilization).Mean, ((INumericMonitor)live.Run.Resources["technicians"].Utilization).Mean, 9);
+    }
+
+    [Fact]
+    public void KanbansInUseAreAsExpected() {
+      var model = SimulationModel.Load(Path.Combine(AppContext.BaseDirectory, "Models", "KanbanControl.json"));
+      model.Run.Duration *= 3;
+      var run = ModelRun.Create(model);
+      run.Run();
+      // M/M/1 with at most 15 orders in production
+      var rho = 2.5 / 3.33;
+      var expected = rho * (1 - Math.Pow(rho, 15)) / (1 - rho) / 15;
+      Assert.Equal(expected, ((INumericMonitor)run.Resources["kanban"].Utilization).Mean, 2);
+    }
+
+    public static TheoryData<string> ModelFiles => new TheoryData<string>(Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Models")).Select(Path.GetFileName));
+
+    [Theory]
+    [MemberData(nameof(ModelFiles))]
+    public void AllModelsOfTheSamplesCanBeSimulated(string file) {
+      var run = ModelRun.Create(SimulationModel.Load(Path.Combine(AppContext.BaseDirectory, "Models", file)));
+      run.Run();
+      Assert.True(run.TimeInSystem.Count > 0);
+    }
+
+    [Fact]
+    public void ResourcesAreHeldAcrossSteps() {
+      // the machine is blocked until the packer is available
+      var model = AddResources(CreateLine(1, 3, Seize("1", "machine"), Delay("2", 2), Seize("3", "packer"), Release("4", "machine"), Delay("5", 5), Release("6", "packer")), "machine", "packer");
+      Assert.Equal(new[] { "3", "8", "13" }, Simulate(model, "4"));
+      Assert.Equal(new[] { "8", "13", "18" }, Simulate(model, "6"));
+    }
+
+    [Fact]
+    public void ResourcesAreReleasedAtTheExit() {
+      Assert.Equal(new[] { "6", "11", "16" }, Simulate(AddResources(CreateLine(1, 3, Seize("s", "r"), Delay("d", 5)), "r"), "out"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ImpatientEntitiesLeave(bool isMachine) {
+      // at 13, one obtains it just in time
+      var patience = Constant(4);
+      var model = isMachine
+        ? CreateLine(3, 4, new MachineNode { Id = "m", Processing = Constant(10), Patience = patience })
+        : AddResources(CreateLine(3, 4, new SeizeNode { Id = "m", Resource = "r", Patience = patience }, Delay("d", 10), Release("e", "r")), "r");
+      Assert.Equal(new[] { "13", "23" }, Simulate(model, "out"));
+
+      var live = new LiveRun(model);
+      var states = new List<LiveState>();
+      while (!live.Run.IsFinished) states.AddRange(live.AdvanceTo(double.PositiveInfinity));
+      var node = states.Where(x => x.Id == "m").ToList();
+      Assert.Equal(new[] { 10.0, 16 }, node.GroupBy(x => x.GaveUp).Where(x => x.Key > 0).Select(x => x.First().Time));
+      Assert.Equal((0, 2), (node.Last().Waiting, node.Last().GaveUp));
+      Assert.Equal(2, live.Run.TimeInSystem.Count);
+      Assert.Equal(0, live.Run.WIP.Current);
+    }
+
+    [Fact]
+    public void EntitiesThatGiveUpReleaseWhatTheyHold() {
+      // the second one gives up at 9, just when the third one arrives
+      var model = AddResources(CreateLine(3, 3, Seize("1", "a"), new SeizeNode { Id = "2", Resource = "b", Patience = Constant(3) }, Release("3", "a"), Delay("4", 100), Release("5", "b")), "a", "b");
+      Assert.Equal(new[] { "3", "6", "9" }, Simulate(model, "1"));
+      Assert.Equal(new[] { "3" }, Simulate(model, "2"));
+      model.Nodes.OfType<SourceNode>().Single().Interarrival = Constant(1);
+      // at 1, 2 and 3: the second one leaves at 5, and the third one waits for a until then
+      Assert.Equal(new[] { "1", "2", "5" }, Simulate(model, "1"));
+    }
+
+    [Fact]
+    public void PatienceCanBeChanged() {
+      var machine = new MachineNode { Id = "m", Processing = Constant(10) };
+      // Those at 6 and 9 wait without a limit, the one at 12 until 14, and the one at 15 without a limit again
+      Assert.Equal(new[] { "13", "23", "33", "43" }, Simulate(CreateLine(3, 5, machine), "m",
+        (10, () => machine.Patience = Constant(2)), (13.5, () => machine.Patience = null)));
+    }
+
+    [Fact]
+    public void PatienceDoesNotApplyToInterruptedEntities() {
+      Assert.Equal(new[] { "16" }, Simulate(CreateLine(1, 1, new MachineNode {
+        Id = "m", Processing = Constant(10), Patience = Constant(1), Breakdown = new Breakdown { TimeToFailure = Constant(6), RepairTime = Constant(5) }
+      }), "m"));
+    }
+
+    [Theory]
+    [InlineData(false, InterruptedWork.Resume, "11", "21")]
+    [InlineData(true, InterruptedWork.Resume, "14", "21")]
+    [InlineData(true, InterruptedWork.Restart, "14", "24")]
+    public void UrgentEntitiesInterruptOthers(bool interrupts, InterruptedWork whenInterrupted, params string[] expected) {
+      var model = AddResources(CreateLine(1, 1, new SeizeNode {
+        Id = "s", Resource = "r", InterruptsOthers = interrupts, WhenInterrupted = whenInterrupted
+      }, Delay("d", 10), Release("e", "r")), "r");
+      model.Nodes.Add(new SourceNode { Id = "urgent", Interarrival = Constant(4), MaxCount = 1, Priority = 0 });
+      model.Connections.Add(Connect("urgent", "s"));
+      Assert.Equal(expected, Simulate(model, "e"));
+    }
+
+    [Theory]
+    [InlineData(false, 9, "11")] // repaired from 11 to 14
+    [InlineData(true, 3, "17")] // repaired from 5 to 8, and from 13 to 16
+    public void RepairsInterruptEntities(bool interrupts, double outage, string end) {
+      var model = AddResources(CreateLine(1, 1, Seize("s", "r"), Delay("d", 10), Release("e", "r")), "r");
+      model.Run.Duration = 18;
+      model.Nodes.Add(new MachineNode { Id = "m", Processing = Constant(1), Breakdown = new Breakdown {
+        TimeToFailure = Constant(5), RepairTime = Constant(3), RepairedBy = "r", InterruptsOthers = interrupts
+      } });
+      model.Nodes.Add(new SourceNode { Id = "other", Interarrival = Constant(1000) });
+      model.Connections.Add(Connect("other", "m"));
+      model.Connections.Add(Connect("m", "out"));
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "e");
+      run.Run();
+      Assert.Equal(new[] { end + ":in 1:e" }, log);
+      Assert.Equal(outage, run.Machines["m"].OutageTime.Max);
+    }
+
+    [Fact]
+    public void LiveRunShowsWhoHoldsAResource() {
+      var model = AddResources(CreateLine(1, 3, Seize("s", "r"), Delay("d", 10), Release("e", "r")), "r");
+      var live = new LiveRun(model);
+      Assert.Equal(new[] { "r", "in", "s", "d", "out" }, live.InitialStates.Select(x => x.Id));
+      var states = live.AdvanceTo(5).GroupBy(x => x.Id).ToDictionary(x => x.Key, x => x.Last());
+      Assert.Equal("in/1", states["r"].ActiveItems.Single().Id);
+      Assert.Equal(new[] { "in/2", "in/3" }, states["r"].WaitingItems.Select(x => x.Id));
+      Assert.Equal(new[] { "in/2", "in/3" }, states["s"].WaitingItems.Select(x => x.Id));
+      Assert.Equal("in/1", states["d"].ActiveItems.Single().Id);
+    }
+
+    public static TheoryData<string, ModelNode[]> InvalidResources => new TheoryData<string, ModelNode[]> {
+      { "1: A resource must be chosen", new ModelNode[] { Seize("1", null) } },
+      { "1: The resource x does not exist", new ModelNode[] { Seize("1", "x") } },
+      { "1: Entities can arrive that do not hold r", new ModelNode[] { Release("1", "r") } },
+      { "2: Entities can arrive that already hold r", new ModelNode[] { Seize("1", "r"), Seize("2", "r") } },
+      { "1: The patience must be greater", new ModelNode[] { new SeizeNode { Id = "1", Resource = "r", Patience = Constant(0) } } },
+      { "m: The patience: The mean", new ModelNode[] { new MachineNode { Id = "m", Processing = Constant(1), Patience = new NormalDuration { StandardDeviation = 1 } } } },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidResources), DisableDiscoveryEnumeration = true)]
+    public void InvalidUseOfResourcesIsFound(string expected, ModelNode[] nodes) {
+      Assert.Contains(expected, GetProblems(AddResources(CreateLine(1, 1, nodes), "r")));
+    }
+
+    [Fact]
+    public void ResourcesOnlySomeEntitiesHoldAreFound() {
+      var model = AddResources(CreateLine(1, 9, new BranchNode { Id = "b" }, Seize("s", "r"), Delay("d", 1), Release("e", "r")), "r");
+      Assert.Empty(GetProblems(model));
+      model.Connections.Add(Connect("b", "d", 0)); // the weight may be changed later
+      Assert.Contains("e: Entities can arrive that do not hold r", GetProblems(model));
+      model = AddResources(CreateLine(1, 9, Seize("s", "r"), Release("e", "r"), new BranchNode { Id = "b" }), "r");
+      model.Connections.Add(Connect("b", "s"));
+      Assert.Contains("Entities can return", GetProblems(model));
+    }
+
+    [Fact]
+    public void HeldResourceCannotBeChangedDuringARun() {
+      var model = AddResources(CreateLine(1, 9, Seize("s", "r"), Delay("d", 1), Release("e", "r")), "r", "other");
+      var run = ModelRun.Create(model);
+      run.AdvanceTo(5);
+      ((SeizeNode)model.Nodes[1]).Resource = ((ReleaseNode)model.Nodes[3]).Resource = "other";
+      Assert.Contains("s: The resource cannot be changed", Assert.Throws<ModelValidationException>(() => run.ChangeSettings(model)).Message);
+    }
+    #endregion
+
     #region Files
     [Fact]
     public void SavedModelIsIdentical() {
@@ -622,7 +834,7 @@ namespace SimSharp.Tests {
     public void AllValidDurationsCanBeSampled(double min) {
       var durations = new ModelDuration[] {
         Constant(3), new UniformDuration { Min = min, Max = 2 }, new TriangularDuration { Min = min, Mode = min, Max = 2 },
-        new ExponentialDuration { Mean = 2 }, new LogNormalDuration { Mean = 2, StandardDeviation = 1 }
+        new ExponentialDuration { Mean = 2 }, new LogNormalDuration { Mean = 2, StandardDeviation = 1 }, new NormalDuration { Mean = 2, StandardDeviation = 1 }
       };
       foreach (var unit in Enum.GetValues<ModelTimeUnit>())
         foreach (var x in durations) {

@@ -71,6 +71,7 @@ namespace SimSharp.Models {
         CheckConnections();
         // the ways can only be followed if the connections are correct
         if (problems.Count == 0) CheckWays();
+        if (problems.Count == 0) CheckHeldResources();
         return problems;
       }
 
@@ -97,6 +98,11 @@ namespace SimSharp.Models {
         if (capacity <= 0) Add(id, "The capacity must be greater than 0.");
       }
 
+      private void CheckResource(string id, string resource) {
+        if (resource == null) Add(id, "A resource must be chosen.");
+        else if (!model.Resources.Any(x => x.Id == resource)) Add(id, "The resource " + resource + " does not exist.");
+      }
+
       private void CheckDuration(string id, string name, ModelDuration duration, bool allowZero = true) {
         if (duration == null) {
           Add(id, name + " is missing.");
@@ -118,15 +124,23 @@ namespace SimSharp.Models {
           case MachineNode x:
             CheckCapacity(x.Id, x.Capacity);
             CheckDuration(x.Id, "The processing time", x.Processing);
+            if (x.Patience != null) CheckDuration(x.Id, "The patience", x.Patience, allowZero: false);
             if (x.Breakdown == null) break;
             CheckDuration(x.Id, "The time to failure", x.Breakdown.TimeToFailure, allowZero: false);
             CheckDuration(x.Id, "The repair time", x.Breakdown.RepairTime);
-            if (x.Breakdown.RepairedBy != null && !model.Resources.Any(r => r.Id == x.Breakdown.RepairedBy))
-              Add(x.Id, "The resource " + x.Breakdown.RepairedBy + " that is required for a repair does not exist.");
+            if (x.Breakdown.RepairedBy != null) CheckResource(x.Id, x.Breakdown.RepairedBy);
             if (!Enum.IsDefined(x.Breakdown.WhenInterrupted)) Add(x.Id, "It is unknown what happens to interrupted entities.");
             break;
           case DelayNode x:
             CheckDuration(x.Id, "The duration", x.Duration);
+            break;
+          case SeizeNode x:
+            CheckResource(x.Id, x.Resource);
+            if (x.Patience != null) CheckDuration(x.Id, "The patience", x.Patience, allowZero: false);
+            if (!Enum.IsDefined(x.WhenInterrupted)) Add(x.Id, "It is unknown what happens to interrupted entities.");
+            break;
+          case ReleaseNode x:
+            CheckResource(x.Id, x.Resource);
             break;
           case BranchNode x:
             if (!Enum.IsDefined(x.Routing)) Add(x.Id, "The routing is unknown.");
@@ -178,11 +192,34 @@ namespace SimSharp.Models {
         foreach (var x in model.Nodes.Where(x => !canLeave.Contains(x.Id))) Add(x.Id, "There is no way to an exit.");
 
         // Entities would circulate without the clock ever advancing
-        var instant = model.Nodes.Where(x => x is BranchNode || x is DelayNode { Duration.IsZero: true } || x is MachineNode { Processing.IsZero: true })
+        var instant = model.Nodes.Where(x => x is BranchNode || x is SeizeNode || x is ReleaseNode || x is DelayNode { Duration.IsZero: true } || x is MachineNode { Processing.IsZero: true })
           .Select(x => x.Id).ToHashSet();
         var instantNext = ways.Where(x => instant.Contains(x.From) && instant.Contains(x.To)).ToLookup(x => x.From, x => x.To);
         foreach (var id in instant)
           if (Reach(instantNext[id], instantNext).Contains(id)) Add(id, "Entities can return to this node without any time passing.");
+      }
+
+      // Follows the entities, separately for each resource. This includes ways with a weight of 0, because the weights
+      // can be changed while entities are on their way
+      private void CheckHeldResources() {
+        var next = model.Connections.ToLookup(x => x.From, x => x.To);
+        var nodes = model.Nodes.ToDictionary(x => x.Id);
+        foreach (var resource in model.Resources) {
+          var visited = new HashSet<(string Id, bool IsHeld)>();
+          var open = new Stack<(string Id, bool IsHeld)>(model.Nodes.OfType<SourceNode>().Select(x => (x.Id, false)));
+          while (open.Count > 0) {
+            var (id, isHeld) = open.Pop();
+            if (!visited.Add((id, isHeld))) continue;
+            if (nodes[id] is SeizeNode seize && seize.Resource == resource.Id) {
+              if (isHeld) Add(id, "Entities can arrive that already hold " + (resource.Name ?? resource.Id) + ", it has to be released before.");
+              isHeld = true;
+            } else if (nodes[id] is ReleaseNode release && release.Resource == resource.Id) {
+              if (!isHeld) Add(id, "Entities can arrive that do not hold " + (resource.Name ?? resource.Id) + ".");
+              isHeld = false;
+            }
+            foreach (var x in next[id]) open.Push((x, isHeld));
+          }
+        }
       }
 
       private static HashSet<string> Reach(IEnumerable<string> start, ILookup<string, string> next) {

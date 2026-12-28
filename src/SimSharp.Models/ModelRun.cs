@@ -39,11 +39,16 @@ namespace SimSharp.Models {
 
     private sealed class Machine {
       public MachineStatus Status;
-      public ChangeableDuration Processing, TimeToFailure, RepairTime;
+      public ChangeableDuration Processing, Patience, TimeToFailure, RepairTime;
       public Flow<ModelEntity> Process;
       public Flow<MachineStatus> Repair;
       /// <summary>Those that can break down, and retired ones until their repair is completed.</summary>
       public readonly List<Unit> Units = new List<Unit>();
+    }
+
+    private sealed class Seizing {
+      public ChangeableDuration Patience;
+      public Flow<ModelEntity> Process;
     }
 
     private sealed class Unit {
@@ -59,9 +64,10 @@ namespace SimSharp.Models {
     private readonly SimTime warmUpEnd;
     private readonly List<IMonitor> monitors = new List<IMonitor>();
     private readonly Flow<ModelEntity> flow;
-    private readonly Dictionary<string, Resource> resources = new Dictionary<string, Resource>();
+    private readonly Dictionary<string, PreemptiveResource> resources = new Dictionary<string, PreemptiveResource>();
     private readonly Dictionary<string, MachineStatus> machines = new Dictionary<string, MachineStatus>();
     private readonly Dictionary<string, Source> sources = new Dictionary<string, Source>();
+    private readonly Dictionary<string, Seizing> seizing = new Dictionary<string, Seizing>();
     private readonly Dictionary<string, Machine> machineParts = new Dictionary<string, Machine>();
     private readonly Dictionary<string, ChangeableDuration> delays = new Dictionary<string, ChangeableDuration>();
     private readonly Dictionary<string, Node> nodes = new Dictionary<string, Node>();
@@ -71,7 +77,7 @@ namespace SimSharp.Models {
 
     public Simulation Environment { get; }
     /// <summary>The resources by their id.</summary>
-    public IReadOnlyDictionary<string, Resource> Resources => resources;
+    public IReadOnlyDictionary<string, PreemptiveResource> Resources => resources;
     /// <summary>The machines by the id of their node.</summary>
     public IReadOnlyDictionary<string, MachineStatus> Machines => machines;
 
@@ -146,8 +152,9 @@ namespace SimSharp.Models {
     /// </summary>
     /// <remarks>
     /// The model must have the same nodes, resources and connections, and the same time unit, seed and warm-up.
+    /// Nodes that seize or release a resource must keep it.
     /// <para>Whatever has already begun is completed as before: entities that are processed or delayed and repairs keep their duration, and
-    /// entities that are at a machine keep what happens if they are interrupted.
+    /// entities that already wait or have been served keep their patience and what happens if they are interrupted.
     /// However, the time until the next entity or breakdown starts again if its distribution is changed.</para>
     /// <para>If a capacity is reduced, nobody is interrupted. If the run is already longer than the new duration, it ends now.</para>
     /// </remarks>
@@ -172,6 +179,7 @@ namespace SimSharp.Models {
           case SourceNode x: Update(sources[x.Id], x); break;
           case DelayNode x: delays[x.Id].Change(x.Duration); break;
           case MachineNode x: Update(x, (MachineNode)previous.Nodes[i]); break;
+          case SeizeNode x: Update(seizing[x.Id], x); break;
           case BranchNode x:
             // round robin continues with the next one if nothing was changed
             if (x.Routing != ((BranchNode)previous.Nodes[i]).Routing || !GetWeights(model, x).SequenceEqual(GetWeights(previous, x)))
@@ -187,10 +195,14 @@ namespace SimSharp.Models {
         || !changed.Resources.Select(x => x.Id).SequenceEqual(model.Resources.Select(x => x.Id))
         || !changed.Connections.Select(x => (x.From, x.To)).SequenceEqual(model.Connections.Select(x => (x.From, x.To))))
         problems.Add(new ModelProblem(null, "Elements and connections cannot be added or removed during a run."));
+      foreach (var x in changed.Nodes.Zip(model.Nodes).Where(x => GetHeldResource(x.First) != GetHeldResource(x.Second)))
+        problems.Add(new ModelProblem(x.First.Id, "The resource cannot be changed during a run."));
       if (changed.TimeUnit != model.TimeUnit || changed.Run.Seed != model.Run.Seed || changed.Run.WarmUp != model.Run.WarmUp)
         problems.Add(new ModelProblem(null, "The time unit, the seed and the warm-up cannot be changed during a run."));
       return problems;
     }
+
+    private static string GetHeldResource(ModelNode node) => (node as SeizeNode)?.Resource ?? (node as ReleaseNode)?.Resource;
 
     // The layout is not required
     private static SimulationModel Copy(SimulationModel model) => SimulationModel.FromJson(new SimulationModel {
@@ -280,6 +292,12 @@ namespace SimSharp.Models {
           var duration = new ChangeableDuration(unit, x.Duration);
           delays.Add(x.Id, duration);
           return step.Delay(duration);
+        case SeizeNode x:
+          var parts = new Seizing { Patience = new ChangeableDuration(unit) };
+          seizing.Add(x.Id, parts);
+          Update(parts, x);
+          return step.Distribute(_ => parts.Process);
+        case ReleaseNode x: return step.Detach(resources[x.Resource]);
         case MachineNode x:
           var machine = new MachineStatus(Environment, step.Name, x.Capacity);
           machines.Add(x.Id, machine);
@@ -287,25 +305,40 @@ namespace SimSharp.Models {
           Add(machine.Downtime);
           Add(machine.QueueLength);
           Add(machine.OutageTime);
-          var parts = new Machine {
+          var machinePart = new Machine {
             Status = machine,
             Processing = new ChangeableDuration(unit, x.Processing),
+            Patience = new ChangeableDuration(unit),
             TimeToFailure = new ChangeableDuration(unit),
             RepairTime = new ChangeableDuration(unit)
           };
-          machineParts.Add(x.Id, parts);
-          parts.Process = CreateProcess(parts, x.Breakdown);
-          return step.Distribute(_ => parts.Process);
+          machineParts.Add(x.Id, machinePart);
+          machinePart.Process = CreateProcess(machinePart, x);
+          return step.Distribute(_ => machinePart.Process);
         default: return step; // entities only pass through
       }
     }
 
-    private static Flow<ModelEntity> CreateProcess(Machine machine, Breakdown breakdown) {
-      var whenPreempted = breakdown?.WhenInterrupted == InterruptedWork.Restart ? PreemptionPolicy.Restart : PreemptionPolicy.Resume;
-      return new Flow<ModelEntity>()
-        .Attach(machine.Status.Resource, entity => entity.Priority, whenPreempted: whenPreempted)
+    // Entities that are already there continue with the previous process if it is replaced
+    private static Flow<ModelEntity> CreateProcess(Machine machine, MachineNode node) {
+      machine.Patience.Change(node.Patience);
+      return CreateAttach(machine.Status.Resource, false, node.Breakdown?.WhenInterrupted, node.Patience == null ? null : machine.Patience)
         .Delay(machine.Processing)
         .Detach(machine.Status.Resource);
+    }
+
+    private void Update(Seizing seizing, SeizeNode node) {
+      seizing.Patience.Change(node.Patience);
+      seizing.Process = CreateAttach(resources[node.Resource], node.InterruptsOthers, node.WhenInterrupted, node.Patience == null ? null : seizing.Patience);
+    }
+
+    // The patience is null if there is no limit
+    private static Flow<ModelEntity> CreateAttach(PreemptiveResource resource, bool preempt, InterruptedWork? whenInterrupted, ChangeableDuration patience) {
+      var whenPreempted = whenInterrupted == InterruptedWork.Restart ? PreemptionPolicy.Restart : PreemptionPolicy.Resume;
+      void Attach(Flow<ModelEntity> flow) => flow.Attach(resource, entity => entity.Priority, preempt, whenPreempted);
+      var result = new Flow<ModelEntity>();
+      if (patience == null) Attach(result); else result.Within(patience, Attach);
+      return result;
     }
 
     private Func<Node> CreateChoice(ModelNode node) {
@@ -351,7 +384,7 @@ namespace SimSharp.Models {
       var machine = machineParts[node.Id];
       machine.Status.Name = node.Name ?? node.Id;
       machine.Processing.Change(node.Processing);
-      if (node.Breakdown?.WhenInterrupted != previous.Breakdown?.WhenInterrupted) machine.Process = CreateProcess(machine, node.Breakdown);
+      machine.Process = CreateProcess(machine, node);
       if (node.Capacity != previous.Capacity) machine.Status.SetCapacity(node.Capacity);
       UpdateBreakdowns(node);
     }
@@ -365,7 +398,7 @@ namespace SimSharp.Models {
       }
       if (node.Breakdown != null) {
         machine.RepairTime.Change(node.Breakdown.RepairTime);
-        machine.Repair = CreateRepair(machine, node.Breakdown.RepairedBy);
+        machine.Repair = CreateRepair(machine, node.Breakdown);
         // those that are not broken are replaced, so that their time to failure starts again
         if (machine.TimeToFailure.Change(node.Breakdown.TimeToFailure)) foreach (var x in machine.Units.Where(x => !x.IsBroken).ToList()) Retire(x);
       }
@@ -378,11 +411,17 @@ namespace SimSharp.Models {
       for (var i = units.Count + returning.Count; i < count; i++) StartUnit(machine);
     }
 
-    private Flow<MachineStatus> CreateRepair(Machine machine, string repairedBy) {
+    private Flow<MachineStatus> CreateRepair(Machine machine, Breakdown breakdown) {
       var repair = new Flow<MachineStatus> { LeadTime = machine.Status.OutageTime }
         .Attach(machine.Status.Resource, _ => BreakdownPriority, preempt: true);
-      if (repairedBy == null) repair.Delay(machine.RepairTime);
-      else repair.Attach(resources[repairedBy]).Delay(machine.RepairTime).Detach(resources[repairedBy]);
+      if (breakdown.RepairedBy == null) repair.Delay(machine.RepairTime);
+      else {
+        var resource = resources[breakdown.RepairedBy];
+        repair
+          .Attach(resource, _ => BreakdownPriority, breakdown.InterruptsOthers, PreemptionPolicy.Resume)
+          .Delay(machine.RepairTime)
+          .Detach(resource);
+      }
       return repair.Detach(machine.Status.Resource);
     }
 

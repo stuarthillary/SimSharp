@@ -15,6 +15,8 @@ namespace SimSharp.Models {
   [JsonDerivedType(typeof(SourceNode), "source")]
   [JsonDerivedType(typeof(MachineNode), "machine")]
   [JsonDerivedType(typeof(DelayNode), "delay")]
+  [JsonDerivedType(typeof(SeizeNode), "seize")]
+  [JsonDerivedType(typeof(ReleaseNode), "release")]
   [JsonDerivedType(typeof(BranchNode), "branch")]
   [JsonDerivedType(typeof(ExitNode), "exit")]
   public abstract class ModelNode {
@@ -36,7 +38,8 @@ namespace SimSharp.Models {
     /// <summary>The name of the entities, to which a number is added. Defaults to the name of the source.</summary>
     public string EntityName { get; set; }
     /// <summary>
-    /// The priority of the entities at machines (smaller value = higher priority). Entities do not interrupt each other.
+    /// The priority of the entities at machines and resources (smaller value = higher priority). They only interrupt
+    /// each other if a <see cref="SeizeNode"/> allows this.
     /// </summary>
     public double Priority { get; set; } = 1;
   }
@@ -48,6 +51,11 @@ namespace SimSharp.Models {
     /// <summary>The number of entities that can be processed at the same time.</summary>
     public int Capacity { get; set; } = 1;
     public ModelDuration Processing { get; set; }
+    /// <summary>
+    /// How long entities wait until they give up and leave the model, or null if there is no limit. This does not apply to entities
+    /// that were interrupted by a breakdown.
+    /// </summary>
+    public ModelDuration Patience { get; set; }
     /// <summary>Null if the machine does not break down.</summary>
     public Breakdown Breakdown { get; set; }
   }
@@ -66,11 +74,16 @@ namespace SimSharp.Models {
     public ModelDuration RepairTime { get; set; }
     /// <summary>The id of the resource that is occupied by a repair, or null if none is required.</summary>
     public string RepairedBy { get; set; }
+    /// <summary>
+    /// Whether a repair takes the resource from an entity if it is not available. Repairs are always more important
+    /// than entities that wait, and never interrupt each other.
+    /// </summary>
+    public bool InterruptsOthers { get; set; }
     public InterruptedWork WhenInterrupted { get; set; }
   }
 
   /// <summary>
-  /// What happens after the repair to an entity that was interrupted by a breakdown.
+  /// What happens to an entity that was interrupted, as soon as it has the machine or resource again.
   /// </summary>
   public enum InterruptedWork {
     /// <summary>Processing continues for the remaining time.</summary>
@@ -84,6 +97,30 @@ namespace SimSharp.Models {
   /// </summary>
   public sealed class DelayNode : ModelNode {
     public ModelDuration Duration { get; set; }
+  }
+
+  /// <summary>
+  /// Entities wait until they obtain a resource, and keep it until they reach a <see cref="ReleaseNode"/> or leave the model.
+  /// </summary>
+  public sealed class SeizeNode : ModelNode {
+    /// <summary>The id of the resource, of which an entity obtains one unit.</summary>
+    public string Resource { get; set; }
+    /// <summary>
+    /// Whether the resource is taken from a less important entity if it is not available, see <see cref="SourceNode.Priority"/>.
+    /// </summary>
+    public bool InterruptsOthers { get; set; }
+    /// <summary>What happens to an entity from here that loses the resource while it is processed or delayed.</summary>
+    public InterruptedWork WhenInterrupted { get; set; }
+    /// <summary>How long entities wait until they give up and leave the model, or null if there is no limit.</summary>
+    public ModelDuration Patience { get; set; }
+  }
+
+  /// <summary>
+  /// Entities return the resource that they obtained at a <see cref="SeizeNode"/>.
+  /// </summary>
+  public sealed class ReleaseNode : ModelNode {
+    /// <summary>The id of the resource.</summary>
+    public string Resource { get; set; }
   }
 
   /// <summary>

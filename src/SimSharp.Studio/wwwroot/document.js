@@ -4,9 +4,17 @@ export const TYPES = {
   source: { label: 'Source', hint: 'Creates entities', create: () => ({ interarrival: createDuration('exponential', 10), priority: 1 }) },
   machine: { label: 'Machine', hint: 'Processes entities, others wait', create: () => ({ capacity: 1, processing: createDuration('constant', 5) }) },
   delay: { label: 'Delay', hint: 'Takes time, without a limit', create: () => ({ duration: createDuration('constant', 5) }) },
+  seize: {
+    label: 'Seize', hint: 'Entities wait for a resource and keep it',
+    create: model => ({ ...(model.resources.length === 1 && { resource: model.resources[0].id }), interruptsOthers: false, whenInterrupted: 'resume' })
+  },
+  release: {
+    label: 'Release', hint: 'Entities return a resource that they have seized',
+    create: model => model.resources.length === 1 ? { resource: model.resources[0].id } : {}
+  },
   branch: { label: 'Branch', hint: 'Chooses one of several ways', create: () => ({ routing: 'weighted' }) },
   exit: { label: 'Exit', hint: 'Entities leave', create: () => ({}) },
-  resource: { label: 'Resource', hint: 'Repairs machines, e.g., technicians', create: () => ({ capacity: 1 }) }
+  resource: { label: 'Resource', hint: 'Repairs machines or is seized by entities, e.g., technicians', create: () => ({ capacity: 1 }) }
 };
 
 const round = x => Number(x.toPrecision(3));
@@ -18,6 +26,10 @@ export const DURATIONS = {
     create: mean => ({ min: round(mean / 2), mode: mean, max: round(mean * 1.5) }), mean: x => (x.min + x.mode + x.max) / 3
   },
   exponential: { label: 'Exponential', fields: { mean: 'Mean' }, create: mean => ({ mean }), mean: x => x.mean },
+  normal: {
+    label: 'Normal', fields: { mean: 'Mean', standardDeviation: 'Standard deviation' },
+    create: mean => ({ mean, standardDeviation: round(mean / 5) }), mean: x => x.mean
+  },
   logNormal: {
     label: 'Log-normal', fields: { mean: 'Mean', standardDeviation: 'Standard deviation' },
     create: mean => ({ mean, standardDeviation: round(mean / 2) }), mean: x => x.mean
@@ -25,7 +37,7 @@ export const DURATIONS = {
 };
 export const createDuration = (type, mean) => ({ type, ...DURATIONS[type].create(mean) });
 export const createBreakdown = repairedBy => ({
-  timeToFailure: createDuration('exponential', 500), repairTime: createDuration('exponential', 30), ...(repairedBy && { repairedBy }), whenInterrupted: 'resume'
+  timeToFailure: createDuration('exponential', 500), repairTime: createDuration('exponential', 30), ...(repairedBy && { repairedBy }), interruptsOthers: false, whenInterrupted: 'resume'
 });
 
 export function createModel() {
@@ -122,8 +134,8 @@ export class ModelDocument {
     while (names.has(TYPES[type].label + ' ' + i)) i++;
     const name = TYPES[type].label + ' ' + i;
     this.edit(model => {
-      if (type === 'resource') model.resources.push({ id, name, ...TYPES[type].create() });
-      else model.nodes.push({ type, id, name, ...TYPES[type].create() });
+      if (type === 'resource') model.resources.push({ id, name, ...TYPES[type].create(model) });
+      else model.nodes.push({ type, id, name, ...TYPES[type].create(model) });
       this.move(id, { x, y });
     });
     return id;
@@ -137,7 +149,10 @@ export class ModelDocument {
       model.nodes = model.nodes.filter(x => x.id !== id);
       model.resources = model.resources.filter(x => x.id !== id);
       model.connections = model.connections.filter(x => x.from !== id && x.to !== id);
-      for (const x of model.nodes) if (x.breakdown?.repairedBy === id) delete x.breakdown.repairedBy;
+      for (const x of model.nodes) {
+        if (x.breakdown?.repairedBy === id) delete x.breakdown.repairedBy;
+        if (x.resource === id) delete x.resource;
+      }
       delete model.layout[id];
     });
   }
@@ -147,17 +162,18 @@ export class ModelDocument {
   canConnect(fromId, toId) {
     const from = this.find(fromId), to = this.find(toId);
     if (!from || !to || from === to) return false;
-    if (this.typeOf(from) === 'resource') return to.type === 'machine';
+    if (this.typeOf(from) === 'resource') return ['machine', 'seize', 'release'].includes(to.type);
     return from.type !== 'exit' && this.typeOf(to) !== 'resource' && to.type !== 'source';
   }
 
-  // Connects two nodes, or lets a resource repair a machine
+  // Connects two nodes, or assigns a resource to a node
   connect(fromId, toId) {
     if (!this.canConnect(fromId, toId)) return;
     const from = this.find(fromId), to = this.find(toId);
     this.edit(model => {
       if (this.typeOf(from) === 'resource') {
-        if (to.breakdown) to.breakdown.repairedBy = fromId; else to.breakdown = createBreakdown(fromId);
+        if (to.type !== 'machine') to.resource = fromId;
+        else if (to.breakdown) to.breakdown.repairedBy = fromId; else to.breakdown = createBreakdown(fromId);
         return;
       }
       if (model.connections.some(x => x.from === fromId && x.to === toId)) return;

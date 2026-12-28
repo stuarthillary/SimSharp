@@ -19,7 +19,7 @@ namespace SimSharp.Models {
     /// The entities that wait and those that are processed. Breakdowns occupy it as well.
     /// </summary>
     public PreemptiveResource Resource => resource;
-    private readonly ChangeablePreemptiveResource resource;
+    private readonly ChangeableResource resource;
 
     /// <summary>The number of units that are broken, including those that wait for the repair.</summary>
     public int Broken => Resource.ActiveRequests.Count(x => x.Owner?.Subject == this);
@@ -43,7 +43,7 @@ namespace SimSharp.Models {
       Downtime = new TimeSeriesMonitor(env, 0, "Downtime of " + name);
       QueueLength = new TimeSeriesMonitor(env, 0, "Queue length of " + name);
       OutageTime = new SampleMonitor("Outage time of " + name);
-      resource = new ChangeablePreemptiveResource(env, capacity) { QueueLength = QueueLength };
+      resource = new ChangeableResource(env, capacity) { QueueLength = QueueLength };
       Resource.Changed += (_, change) => { if (change.List == StateList.Active) Update(); };
     }
 

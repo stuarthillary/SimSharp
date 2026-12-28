@@ -18,6 +18,7 @@ namespace SimSharp.Models {
   [JsonDerivedType(typeof(UniformDuration), "uniform")]
   [JsonDerivedType(typeof(TriangularDuration), "triangular")]
   [JsonDerivedType(typeof(ExponentialDuration), "exponential")]
+  [JsonDerivedType(typeof(NormalDuration), "normal")]
   [JsonDerivedType(typeof(LogNormalDuration), "logNormal")]
   public abstract class ModelDuration {
     // prevents overflows, also for samples that are much longer than the mean
@@ -111,6 +112,20 @@ namespace SimSharp.Models {
 
     internal override IEnumerable<string> GetProblems(ModelTimeUnit unit) => GetProblems(unit, false, ("mean", Mean));
     internal override IDistribution<TimeSpan> ToDistribution(ModelTimeUnit unit) => new ExponentialTime(ToTimeSpan(Mean, unit));
+  }
+
+  /// <summary>
+  /// Symmetric around the mean. Values that are not positive are replaced by others, so that the actual
+  /// mean is greater if the standard deviation is large.
+  /// </summary>
+  public sealed class NormalDuration : ModelDuration {
+    public double Mean { get; set; }
+    public double StandardDeviation { get; set; }
+
+    internal override IEnumerable<string> GetProblems(ModelTimeUnit unit)
+      => GetProblems(unit, false, ("mean", Mean), ("standard deviation", StandardDeviation));
+    internal override IDistribution<TimeSpan> ToDistribution(ModelTimeUnit unit)
+      => Distributions.POS(new NormalTime(ToTimeSpan(Mean, unit), ToTimeSpan(StandardDeviation, unit)));
   }
 
   /// <summary>

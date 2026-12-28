@@ -31,6 +31,20 @@ namespace SimSharp.Tests {
 
     #region Leaving
     [Fact]
+    public void EntitiesMayContinueAfterTheTimeLimit() {
+      var resource = new Resource(env);
+      var work = new Flow<string>().Attach(resource).Delay(Minutes(2));
+      var flow = new Flow<string>()
+        .Then(new TimeLimit<string>(Minutes(3), work, new Flow<string>().Do(x => Log(x + "-gives-up"))) { ContinuesAfterwards = true })
+        .Do(Log);
+      flow.Start(env, "a");
+      flow.Start(env, "b"); // obtains the resource at 2 and could finish at 4
+      env.Run();
+      Assert.Equal("2:a 3:b-gives-up 3:b", LogText);
+      Assert.Equal(0, resource.InUse);
+    }
+
+    [Fact]
     public void ImpatientCustomersAreIdenticalToAHandwrittenProcess() {
       var arrival = EXP(Minutes(10));
       var patience = UNIF(Minutes(1), Minutes(3));

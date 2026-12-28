@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "name": "Forklift transport",
+  "description": "Forklifts drive pallets from the inbound to the outbound rack, from where a truck collects four at once. After five transports a forklift has to recharge. Forklifts, the supplier and the truck circulate forever, so nothing is completed.",
+  "timeUnit": "seconds",
+  "run": {
+    "seed": 42,
+    "duration": 1800,
+    "warmUp": 0
+  },
+  "resources": [],
+  "storages": [
+    {
+      "id": "inbound",
+      "name": "Inbound rack",
+      "capacity": 8,
+      "initial": 0
+    },
+    {
+      "id": "outbound",
+      "name": "Outbound rack",
+      "capacity": 8,
+      "initial": 0
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "supplier",
+      "name": "Supplier",
+      "interarrival": {
+        "type": "constant",
+        "value": 0.001
+      },
+      "maxCount": 1,
+      "entityName": "Supplier",
+      "priority": 1
+    },
+    {
+      "type": "delay",
+      "id": "arrival",
+      "name": "Pallet arrival",
+      "duration": {
+        "type": "exponential",
+        "mean": 20
+      }
+    },
+    {
+      "type": "put",
+      "id": "deliver",
+      "name": "Deliver pallet",
+      "storage": "inbound",
+      "count": 1,
+      "whenFull": "wait"
+    },
+    {
+      "type": "source",
+      "id": "forklifts",
+      "name": "Forklifts",
+      "interarrival": {
+        "type": "constant",
+        "value": 0.001
+      },
+      "maxCount": 3,
+      "entityName": "Forklift",
+      "priority": 1
+    },
+    {
+      "type": "delay",
+      "id": "toInbound",
+      "name": "Leave charger",
+      "duration": {
+        "type": "constant",
+        "value": 9.014
+      }
+    },
+    {
+      "type": "take",
+      "id": "pick",
+      "name": "Pick pallet",
+      "storage": "inbound",
+      "count": 1
+    },
+    {
+      "type": "delay",
+      "id": "transport",
+      "name": "Transport",
+      "duration": {
+        "type": "constant",
+        "value": 25
+      }
+    },
+    {
+      "type": "put",
+      "id": "place",
+      "name": "Place pallet",
+      "storage": "outbound",
+      "count": 1,
+      "whenFull": "wait"
+    },
+    {
+      "type": "repeat",
+      "id": "battery",
+      "name": "Battery",
+      "times": 5
+    },
+    {
+      "type": "delay",
+      "id": "back",
+      "name": "Drive back",
+      "duration": {
+        "type": "constant",
+        "value": 15
+      }
+    },
+    {
+      "type": "delay",
+      "id": "toCharger",
+      "name": "To charger",
+      "duration": {
+        "type": "constant",
+        "value": 9.014
+      }
+    },
+    {
+      "type": "machine",
+      "id": "charger",
+      "name": "Charger",
+      "capacity": 1,
+      "processing": {
+        "type": "constant",
+        "value": 60
+      }
+    },
+    {
+      "type": "source",
+      "id": "truck",
+      "name": "Truck",
+      "interarrival": {
+        "type": "constant",
+        "value": 0.001
+      },
+      "maxCount": 1,
+      "entityName": "Truck",
+      "priority": 1
+    },
+    {
+      "type": "delay",
+      "id": "onTheRoad",
+      "name": "On the road",
+      "duration": {
+        "type": "uniform",
+        "min": 60,
+        "max": 100
+      }
+    },
+    {
+      "type": "take",
+      "id": "collect",
+      "name": "Collect pallets",
+      "storage": "outbound",
+      "count": 4
+    }
+  ],
+  "connections": [
+    {
+      "from": "supplier",
+      "to": "arrival"
+    },
+    {
+      "from": "arrival",
+      "to": "deliver"
+    },
+    {
+      "from": "deliver",
+      "to": "arrival"
+    },
+    {
+      "from": "forklifts",
+      "to": "toInbound"
+    },
+    {
+      "from": "toInbound",
+      "to": "pick"
+    },
+    {
+      "from": "pick",
+      "to": "transport"
+    },
+    {
+      "from": "transport",
+      "to": "place"
+    },
+    {
+      "from": "place",
+      "to": "battery"
+    },
+    {
+      "from": "battery",
+      "to": "back",
+      "role": "again"
+    },
+    {
+      "from": "battery",
+      "to": "toCharger"
+    },
+    {
+      "from": "back",
+      "to": "pick"
+    },
+    {
+      "from": "toCharger",
+      "to": "charger"
+    },
+    {
+      "from": "charger",
+      "to": "toInbound"
+    },
+    {
+      "from": "truck",
+      "to": "onTheRoad"
+    },
+    {
+      "from": "onTheRoad",
+      "to": "collect"
+    },
+    {
+      "from": "collect",
+      "to": "onTheRoad"
+    }
+  ],
+  "layout": {
+    "supplier": {
+      "x": 80,
+      "y": 120
+    },
+    "arrival": {
+      "x": 80,
+      "y": 260
+    },
+    "deliver": {
+      "x": 260,
+      "y": 260
+    },
+    "inbound": {
+      "x": 430,
+      "y": 120
+    },
+    "pick": {
+      "x": 430,
+      "y": 260
+    },
+    "transport": {
+      "x": 610,
+      "y": 260
+    },
+    "place": {
+      "x": 790,
+      "y": 260
+    },
+    "outbound": {
+      "x": 790,
+      "y": 120
+    },
+    "battery": {
+      "x": 790,
+      "y": 420
+    },
+    "back": {
+      "x": 610,
+      "y": 420
+    },
+    "toCharger": {
+      "x": 790,
+      "y": 560
+    },
+    "charger": {
+      "x": 610,
+      "y": 560
+    },
+    "toInbound": {
+      "x": 430,
+      "y": 560
+    },
+    "forklifts": {
+      "x": 260,
+      "y": 560
+    },
+    "collect": {
+      "x": 960,
+      "y": 260
+    },
+    "onTheRoad": {
+      "x": 1140,
+      "y": 260
+    },
+    "truck": {
+      "x": 1140,
+      "y": 120
+    }
+  }
+}

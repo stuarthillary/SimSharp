@@ -23,7 +23,13 @@ namespace SimSharp.Models {
       public string Id;
       public Flow<ModelEntity> Step;
       /// <summary>Returns null at an exit.</summary>
-      public Func<Node> GetNext;
+      public Func<ModelEntity, Node> GetNext;
+      /// <summary>Where entities go that give up, or null if they leave.</summary>
+      public Node AfterGivingUp;
+      /// <summary>The end of the parts, only for a split.</summary>
+      public Node Join;
+      /// <summary>Where the parts start, only for a split.</summary>
+      public Node[] Parts;
     }
 
     /// <summary>Creates entities until it is replaced by another clock.</summary>
@@ -42,15 +48,35 @@ namespace SimSharp.Models {
       public ChangeableDuration Processing, Patience, TimeToFailure, RepairTime;
       /// <summary>The time until an entity obtains the machine.</summary>
       public SampleMonitor WaitingTime;
+      /// <summary>The time for an entity, without waiting for the machine. The number of values is that of the entities.</summary>
+      public SampleMonitor Work;
+      /// <summary>Null if there are no batches.</summary>
+      public SampleMonitor BatchSize;
       public Flow<ModelEntity> Process;
+      /// <summary>The current settings of the batches, and those of the batch that was not complete when they were changed.</summary>
+      public Batching Batching, PreviousBatching;
       public Flow<MachineStatus> Repair;
       /// <summary>Those that can break down, and retired ones until their repair is completed.</summary>
       public readonly List<Unit> Units = new List<Unit>();
     }
 
-    private sealed class Seizing {
+    private sealed class Batching {
+      public Step<ModelEntity> Step;
+      /// <summary>The number of entities that wait for further ones.</summary>
+      public int Collected;
+    }
+
+    /// <summary>A node where entities wait for something.</summary>
+    private sealed class Obtaining {
       public ChangeableDuration Patience;
-      public Flow<ModelEntity> Process;
+      /// <summary>Only of those that did not give up.</summary>
+      public SampleMonitor WaitingTime;
+      public Step<ModelEntity> Process;
+    }
+
+    private sealed class Storage {
+      public ChangeableStore Store;
+      public TimeSeriesMonitor Level;
     }
 
     private sealed class Unit {
@@ -65,11 +91,12 @@ namespace SimSharp.Models {
     private readonly ModelTimeUnit unit;
     private readonly SimTime warmUpEnd;
     private readonly List<IMonitor> monitors = new List<IMonitor>();
-    private readonly Flow<ModelEntity> flow;
+    private readonly Flow<ModelEntity> flow, partFlow;
     private readonly Dictionary<string, PreemptiveResource> resources = new Dictionary<string, PreemptiveResource>();
     private readonly Dictionary<string, MachineStatus> machines = new Dictionary<string, MachineStatus>();
     private readonly Dictionary<string, Source> sources = new Dictionary<string, Source>();
-    private readonly Dictionary<string, Seizing> seizing = new Dictionary<string, Seizing>();
+    private readonly Dictionary<string, Obtaining> obtaining = new Dictionary<string, Obtaining>();
+    private readonly Dictionary<string, Storage> storages = new Dictionary<string, Storage>();
     private readonly Dictionary<string, Machine> machineParts = new Dictionary<string, Machine>();
     private readonly Dictionary<string, ChangeableDuration> delays = new Dictionary<string, ChangeableDuration>();
     private readonly Dictionary<string, SampleMonitor> exits = new Dictionary<string, SampleMonitor>();
@@ -82,6 +109,8 @@ namespace SimSharp.Models {
     public Simulation Environment { get; }
     /// <summary>The resources by their id.</summary>
     public IReadOnlyDictionary<string, PreemptiveResource> Resources => resources;
+    /// <summary>The storages by their id.</summary>
+    public IReadOnlyDictionary<string, Store<object>> Storages { get; }
     /// <summary>The machines by the id of their node.</summary>
     public IReadOnlyDictionary<string, MachineStatus> Machines => machines;
 
@@ -100,6 +129,10 @@ namespace SimSharp.Models {
 
     /// <summary>Occurs when a source has created an entity, before that enters the first node.</summary>
     public event Action<ModelEntity> Created;
+    /// <summary>
+    /// Occurs when an entity did not get what it wanted at its current node, because it had to wait for too long or there was no space.
+    /// </summary>
+    public event Action<ModelEntity> GaveUp;
 
     private ModelRun(SimulationModel original, int seed) {
       model = Copy(original);
@@ -119,8 +152,29 @@ namespace SimSharp.Models {
           WaitingTime = Add(new SampleMonitor("Waiting time for " + name))
         });
       }
+      foreach (var x in model.Storages) {
+        var name = x.Name ?? x.Id;
+        var storage = new Storage {
+          Store = new ChangeableStore(Environment, Enumerable.Repeat(Item, x.Initial), x.Capacity) { LeadTime = Add(new SampleMonitor("Time in " + name)) },
+          Level = Add(new TimeSeriesMonitor(Environment, x.Initial, "Items in " + name))
+        };
+        storage.Store.Changed += (_, change) => { if (change.List == StateList.Items) storage.Level.UpdateTo(storage.Store.Count); };
+        storages.Add(x.Id, storage);
+      }
+      Storages = storages.ToDictionary(x => x.Key, x => (Store<object>)x.Value.Store);
+      partFlow = new Flow<ModelEntity>().RepeatWhile(MoveOn, x => x.Distribute(entity => entity.Location.Step));
       foreach (var x in model.Nodes.Where(x => !(x is SourceNode))) nodes.Add(x.Id, new Node { Id = x.Id, Step = CreateStep(x) });
-      foreach (var x in model.Nodes.Where(x => !(x is SourceNode))) nodes[x.Id].GetNext = CreateChoice(x);
+      var joins = ModelValidator.FindJoins(model);
+      foreach (var x in model.Nodes.Where(x => !(x is SourceNode))) {
+        var node = nodes[x.Id];
+        if (x is SplitNode) {
+          if (joins.TryGetValue(x.Id, out var join)) node.Join = nodes[join]; // otherwise, entities never get there
+          node.Parts = model.Connections.Where(c => c.From == x.Id).Select(c => nodes[c.To]).ToArray();
+        }
+        node.GetNext = CreateChoice(x);
+        var alternative = model.Connections.SingleOrDefault(c => c.From == x.Id && c.Role == ConnectionRole.GaveUp);
+        if (alternative != null) node.AfterGivingUp = nodes[alternative.To];
+      }
 
       foreach (var x in model.Nodes.OfType<MachineNode>()) UpdateBreakdowns(x);
       flow = new Flow<ModelEntity> { WIP = WIP }
@@ -161,11 +215,12 @@ namespace SimSharp.Models {
     /// </summary>
     /// <remarks>
     /// The model must have the same nodes, resources and connections, and the same time unit, seed and warm-up.
-    /// Nodes that seize or release a resource must keep it.
+    /// Nodes that use a resource or storage must keep it. Machines cannot be switched between single entities and batches.
     /// <para>Whatever has already begun is completed as before: entities that are processed or delayed and repairs keep their duration, and
     /// entities that already wait or have been served keep their patience and what happens if they are interrupted.
+    /// Entities that already wait for further ones are processed in a batch of the previous size.
     /// However, the time until the next entity or breakdown starts again if its distribution is changed.</para>
-    /// <para>If a capacity is reduced, nobody is interrupted. If the run is already longer than the new duration, it ends now.</para>
+    /// <para>If a capacity is reduced, nobody is interrupted and nothing is removed. If the run is already longer than the new duration, it ends now.</para>
     /// </remarks>
     /// <param name="changed">The model with the new settings. It can be changed afterwards without affecting the run.</param>
     /// <exception cref="ModelValidationException">Thrown when the settings cannot be used. The run is not affected in this case.</exception>
@@ -183,12 +238,19 @@ namespace SimSharp.Models {
         var x = model.Resources[i];
         if (x.Capacity != previous.Resources[i].Capacity) ((ChangeableResource)resources[x.Id]).SetCapacity(x.Capacity);
       }
+      for (var i = 0; i < model.Storages.Count; i++) {
+        var x = model.Storages[i];
+        if (x.Capacity != previous.Storages[i].Capacity) storages[x.Id].Store.SetCapacity(x.Capacity);
+      }
       for (var i = 0; i < model.Nodes.Count; i++) {
         switch (model.Nodes[i]) {
           case SourceNode x: Update(sources[x.Id], x); break;
           case DelayNode x: delays[x.Id].Change(x.Duration); break;
           case MachineNode x: Update(x, (MachineNode)previous.Nodes[i]); break;
-          case SeizeNode x: Update(seizing[x.Id], x); break;
+          case SeizeNode _:
+          case PutNode _:
+          case TakeNode _: Update(obtaining[model.Nodes[i].Id], model.Nodes[i]); break;
+          case RepeatNode x: nodes[x.Id].GetNext = CreateChoice(x); break;
           case BranchNode x:
             // round robin continues with the next one if nothing was changed
             if (x.Routing != ((BranchNode)previous.Nodes[i]).Routing || !GetWeights(model, x).SequenceEqual(GetWeights(previous, x)))
@@ -202,10 +264,15 @@ namespace SimSharp.Models {
       var problems = new List<ModelProblem>();
       if (!changed.Nodes.Select(x => (x.Id, x.GetType())).SequenceEqual(model.Nodes.Select(x => (x.Id, x.GetType())))
         || !changed.Resources.Select(x => x.Id).SequenceEqual(model.Resources.Select(x => x.Id))
-        || !changed.Connections.Select(x => (x.From, x.To)).SequenceEqual(model.Connections.Select(x => (x.From, x.To))))
+        || !changed.Storages.Select(x => x.Id).SequenceEqual(model.Storages.Select(x => x.Id))
+        || !changed.Connections.Select(x => (x.From, x.To, x.Role)).SequenceEqual(model.Connections.Select(x => (x.From, x.To, x.Role))))
         problems.Add(new ModelProblem(null, "Elements and connections cannot be added or removed during a run."));
-      foreach (var x in changed.Nodes.Zip(model.Nodes).Where(x => GetHeldResource(x.First) != GetHeldResource(x.Second)))
-        problems.Add(new ModelProblem(x.First.Id, "The resource cannot be changed during a run."));
+      foreach (var (x, y) in changed.Nodes.Zip(model.Nodes)) {
+        if (GetHeldResource(x) != GetHeldResource(y)) problems.Add(new ModelProblem(x.Id, "The resource cannot be changed during a run."));
+        if (GetStorage(x) != GetStorage(y)) problems.Add(new ModelProblem(x.Id, "The storage cannot be changed during a run."));
+        if (x is MachineNode a && y is MachineNode b && a.BatchSize.HasValue != b.BatchSize.HasValue)
+          problems.Add(new ModelProblem(x.Id, "Whether it processes batches cannot be changed during a run."));
+      }
       if (changed.TimeUnit != model.TimeUnit || changed.Run.Seed != model.Run.Seed || changed.Run.WarmUp != model.Run.WarmUp)
         problems.Add(new ModelProblem(null, "The time unit, the seed and the warm-up cannot be changed during a run."));
       return problems;
@@ -213,9 +280,11 @@ namespace SimSharp.Models {
 
     private static string GetHeldResource(ModelNode node) => (node as SeizeNode)?.Resource ?? (node as ReleaseNode)?.Resource;
 
+    private static string GetStorage(ModelNode node) => (node as PutNode)?.Storage ?? (node as TakeNode)?.Storage;
+
     // The layout is not required
     private static SimulationModel Copy(SimulationModel model) => SimulationModel.FromJson(new SimulationModel {
-      TimeUnit = model.TimeUnit, Run = model.Run, Resources = model.Resources, Nodes = model.Nodes, Connections = model.Connections
+      TimeUnit = model.TimeUnit, Run = model.Run, Resources = model.Resources, Storages = model.Storages, Nodes = model.Nodes, Connections = model.Connections
     }.ToJson());
 
     private SimTime GetEnd() => warmUpEnd + Environment.ToDuration(ModelDuration.ToTimeSpan(model.Run.Duration, unit));
@@ -293,13 +362,14 @@ namespace SimSharp.Models {
           var machine = machines[x.Id];
           return new MachineResults {
             Id = x.Id,
-            Processed = ResultStatistic.GetCount(nodes[x.Id].Step.LeadTime),
+            Processed = machineParts[x.Id].Work.Count,
             GaveUp = gaveUp[x.Id],
             Utilization = ResultStatistic.Create(machine.Utilization),
             Downtime = ResultStatistic.Create(machine.Downtime),
             Queue = ResultStatistic.Create(machine.QueueLength),
             WaitingTime = ResultStatistic.Create(machineParts[x.Id].WaitingTime),
-            OutageTime = ResultStatistic.Create(machine.OutageTime)
+            OutageTime = ResultStatistic.Create(machine.OutageTime),
+            BatchSize = x.BatchSize == null ? null : ResultStatistic.Create(machineParts[x.Id].BatchSize)
           };
         }).ToList(),
         Resources = model.Resources.Select(x => new ResourceResults {
@@ -308,16 +378,14 @@ namespace SimSharp.Models {
           Queue = ResultStatistic.Create(resources[x.Id].QueueLength),
           WaitingTime = ResultStatistic.Create(resources[x.Id].WaitingTime)
         }).ToList(),
-        Seizes = model.Nodes.OfType<SeizeNode>().Select(x => {
-          var step = nodes[x.Id].Step; // entities are only there while they wait
-          return new SeizeResults {
-            Id = x.Id,
-            Obtained = ResultStatistic.GetCount(step.LeadTime),
-            GaveUp = gaveUp[x.Id],
-            Queue = ResultStatistic.Create(step.WIP),
-            WaitingTime = ResultStatistic.Create(step.LeadTime)
-          };
+        Storages = model.Storages.Select(x => new StorageResults {
+          Id = x.Id,
+          Level = ResultStatistic.Create(storages[x.Id].Level),
+          StorageTime = ResultStatistic.Create(storages[x.Id].Store.LeadTime)
         }).ToList(),
+        Seizes = GetObtainResults<SeizeNode>(),
+        Puts = GetObtainResults<PutNode>(),
+        Takes = GetObtainResults<TakeNode>(),
         Exits = model.Nodes.OfType<ExitNode>().Select(x => new ExitResults {
           Id = x.Id,
           Completed = exits[x.Id].Count,
@@ -326,16 +394,39 @@ namespace SimSharp.Models {
       };
     }
 
+    private List<ObtainResults> GetObtainResults<T>() where T : ModelNode => model.Nodes.OfType<T>().Select(x => new ObtainResults {
+      Id = x.Id,
+      Obtained = obtaining[x.Id].WaitingTime.Count,
+      GaveUp = gaveUp[x.Id],
+      Queue = ResultStatistic.Create(nodes[x.Id].Step.WIP), // entities are only there while they wait
+      WaitingTime = ResultStatistic.Create(obtaining[x.Id].WaitingTime)
+    }).ToList();
+
     private T Add<T>(T monitor) where T : IMonitor {
       monitors.Add(monitor);
       return monitor;
     }
 
     private static bool MoveOn(ModelEntity entity) {
-      var next = entity.Location.GetNext();
+      if (entity.Location == entity.End) return false;
+      var next = entity.HasGivenUp ? entity.Location.AfterGivingUp : entity.Location.GetNext(entity);
+      entity.HasGivenUp = false;
       if (next == null) return false;
       entity.Location = next;
       return true;
+    }
+
+    private void GiveUp(ModelEntity entity, FlowContext context) {
+      if (!isWarmingUp) gaveUp[entity.Location.Id]++;
+      GaveUp?.Invoke(entity);
+      if (entity.Location.AfterGivingUp == null) context.Leave(); else entity.HasGivenUp = true;
+    }
+
+    // The parts are processes of their own, so that each one can hold resources and be interrupted
+    private IEnumerable<Event> SplitUp(ModelEntity entity, FlowContext context) {
+      var split = entity.Location;
+      var parts = split.Parts.Select((first, i) => partFlow.Start(Environment, new ModelEntity(entity, i + 1, first, split.Join))).ToList();
+      foreach (var x in context.WaitFor(new AllOf(Environment, parts))) yield return x;
     }
 
     private Flow<ModelEntity> CreateStep(ModelNode node) {
@@ -344,10 +435,7 @@ namespace SimSharp.Models {
         WIP = Add(new TimeSeriesMonitor(Environment, 0, "Entities at " + (node.Name ?? node.Id))),
         LeadTime = Add(new SampleMonitor("Time at " + (node.Name ?? node.Id)))
       };
-      if (node is MachineNode || node is SeizeNode) {
-        gaveUp.Add(node.Id, 0);
-        step.Left += (_, __) => { if (!isWarmingUp) gaveUp[node.Id]++; };
-      }
+      if (node is MachineNode || node is SeizeNode || node is PutNode || node is TakeNode) gaveUp.Add(node.Id, 0);
       switch (node) {
         case ExitNode _:
           exits.Add(node.Id, Add(new SampleMonitor("Time in the model until " + step.Name)));
@@ -356,14 +444,17 @@ namespace SimSharp.Models {
           var duration = new ChangeableDuration(unit, x.Duration);
           delays.Add(x.Id, duration);
           return step.Delay(duration);
-        case SeizeNode x:
-          var parts = new Seizing { Patience = new ChangeableDuration(unit) };
-          seizing.Add(x.Id, parts);
-          Update(parts, x);
+        case SeizeNode _:
+        case PutNode _:
+        case TakeNode _:
+          var parts = new Obtaining { Patience = new ChangeableDuration(unit), WaitingTime = Add(new SampleMonitor("Waiting time at " + step.Name)) };
+          obtaining.Add(node.Id, parts);
+          Update(parts, node);
           return step.Distribute(_ => parts.Process);
+        case SplitNode _: return step.Then(SplitUp);
         case ReleaseNode x: return step.Detach(resources[x.Resource]);
         case MachineNode x:
-          var machine = new MachineStatus(Environment, step.Name, x.Capacity);
+          var machine = new MachineStatus(Environment, step.Name, x.Capacity, x.BatchSize.HasValue);
           machines.Add(x.Id, machine);
           Add(machine.Utilization);
           Add(machine.Downtime);
@@ -372,56 +463,162 @@ namespace SimSharp.Models {
           var machinePart = new Machine {
             Status = machine,
             WaitingTime = Add(new SampleMonitor("Waiting time at " + step.Name)),
+            Work = Add(new SampleMonitor("Work at " + step.Name)),
+            BatchSize = Add(new SampleMonitor("Size of the batches at " + step.Name)),
             Processing = new ChangeableDuration(unit, x.Processing),
             Patience = new ChangeableDuration(unit),
             TimeToFailure = new ChangeableDuration(unit),
             RepairTime = new ChangeableDuration(unit)
           };
           machineParts.Add(x.Id, machinePart);
-          machinePart.Process = CreateProcess(machinePart, x);
+          UpdateProcess(machinePart, x);
           return step.Distribute(_ => machinePart.Process);
         default: return step; // entities only pass through
       }
     }
 
     // Entities that are already there continue with the previous process if it is replaced
-    private static Flow<ModelEntity> CreateProcess(Machine machine, MachineNode node) {
+    private void UpdateProcess(Machine machine, MachineNode node) {
+      if (node.BatchSize.HasValue) {
+        // it has to be completed, otherwise its entities would wait forever
+        if (!(machine.PreviousBatching?.Collected > 0)) machine.PreviousBatching = machine.Batching;
+        machine.Batching = CreateBatching(machine, node);
+        machine.Process = new Flow<ModelEntity>().Distribute(_ => (machine.PreviousBatching?.Collected > 0 ? machine.PreviousBatching : machine.Batching).Step);
+        return;
+      }
       machine.Patience.Change(node.Patience);
-      var attach = CreateAttach(machine.Status.Resource, false, node.Breakdown?.WhenInterrupted, node.Patience == null ? null : machine.Patience);
+      var attach = CreateAttach<ModelEntity>(machine.Status.Resource, x => x.Priority, false, node.Breakdown?.WhenInterrupted);
       attach.LeadTime = machine.WaitingTime;
-      return new Flow<ModelEntity>()
-        .Then(attach)
+      var work = new Flow<ModelEntity> { LeadTime = machine.Work }.Delay(machine.Processing).Detach(machine.Status.Resource);
+      machine.Process = new Flow<ModelEntity>()
+        .Then(CreateLimit(attach, node.Patience == null ? null : machine.Patience))
+        .Distribute(entity => entity.HasGivenUp ? null : work);
+    }
+
+    private Batching CreateBatching(Machine machine, MachineNode node) {
+      var result = new Batching();
+      var arrivals = new Dictionary<ModelEntity, SimTime>();
+      var process = new Flow<IReadOnlyList<ModelEntity>>()
+        .Do(batch => {
+          result.Collected -= batch.Count;
+          machine.Status.StartBatch(batch);
+        })
+        .Then(CreateAttach<IReadOnlyList<ModelEntity>>(machine.Status.Resource, batch => batch.Min(x => x.Priority), false, node.Breakdown?.WhenInterrupted))
+        .Do(batch => {
+          machine.BatchSize.Add(batch.Count);
+          foreach (var x in batch) {
+            machine.WaitingTime.Add(Environment.ToDouble(Environment.NowT - arrivals[x]));
+            arrivals[x] = Environment.NowT;
+          }
+        })
         .Delay(machine.Processing)
-        .Detach(machine.Status.Resource);
-    }
-
-    private void Update(Seizing seizing, SeizeNode node) {
-      seizing.Patience.Change(node.Patience);
-      seizing.Process = CreateAttach(resources[node.Resource], node.InterruptsOthers, node.WhenInterrupted, node.Patience == null ? null : seizing.Patience);
-    }
-
-    // The patience is null if there is no limit
-    private static Flow<ModelEntity> CreateAttach(PreemptiveResource resource, bool preempt, InterruptedWork? whenInterrupted, ChangeableDuration patience) {
-      var whenPreempted = whenInterrupted == InterruptedWork.Restart ? PreemptionPolicy.Restart : PreemptionPolicy.Resume;
-      void Attach(Flow<ModelEntity> flow) => flow.Attach(resource, entity => entity.Priority, preempt, whenPreempted);
-      var result = new Flow<ModelEntity>();
-      if (patience == null) Attach(result); else result.Within(patience, Attach);
+        .Detach(machine.Status.Resource)
+        .Do(batch => {
+          foreach (var x in batch) {
+            arrivals.Remove(x, out var start);
+            machine.Work.Add(Environment.ToDouble(Environment.NowT - start));
+          }
+        });
+      var size = node.BatchSize.Value;
+      var maxWait = node.MaxBatchWait.HasValue ? ModelDuration.ToTimeSpan(node.MaxBatchWait.Value, unit) : (TimeSpan?)null;
+      result.Step = new BatchStep<ModelEntity>(size, process, maxWait);
+      result.Step.Entered += (entity, _) => {
+        arrivals.Add(entity, Environment.NowT);
+        machine.Status.Collect(entity, ++result.Collected >= size);
+      };
       return result;
     }
 
-    private Func<Node> CreateChoice(ModelNode node) {
-      var ways = model.Connections.Where(x => x.From == node.Id).ToList();
+    private void Update(Obtaining parts, ModelNode node) {
+      Flow<ModelEntity> Obtain(Flow<ModelEntity> flow) {
+        flow.LeadTime = parts.WaitingTime;
+        return flow;
+      }
+      switch (node) {
+        case SeizeNode x:
+          parts.Patience.Change(x.Patience);
+          parts.Process = CreateLimit(Obtain(CreateAttach<ModelEntity>(resources[x.Resource], entity => entity.Priority, x.InterruptsOthers, x.WhenInterrupted)),
+            x.Patience == null ? null : parts.Patience);
+          break;
+        case TakeNode x:
+          parts.Patience.Change(x.Patience);
+          var take = new Flow<ModelEntity>().Then((entity, context) => TakeItems(storages[x.Storage].Store, x.Count, entity, context));
+          parts.Process = CreateLimit(Obtain(take), x.Patience == null ? null : parts.Patience);
+          break;
+        case PutNode x:
+          var store = storages[x.Storage].Store;
+          var put = Obtain(new Flow<ModelEntity>().Then((entity, context) => PutItems(store, x.Count, entity, context)));
+          var giveUp = new Flow<ModelEntity>().Do(GiveUp);
+          // those that wait come first, even if there is enough space for fewer items
+          parts.Process = new Flow<ModelEntity>().Distribute(_ =>
+            x.WhenFull == FullStorage.GiveUp && (store.Capacity - store.Count < x.Count || store.WaitingPuts.Any()) ? giveUp : put);
+          break;
+      }
+    }
+
+    // The items have no properties
+    private static readonly object Item = new object();
+
+    private static IEnumerable<Event> PutItems(Store<object> store, int count, ModelEntity entity, FlowContext context) {
+      var puts = Enumerable.Range(0, count).Select(_ => store.Put(Item, putPriority: entity.Priority)).ToList();
+      foreach (var put in puts) {
+        foreach (var x in context.WaitFor(put)) yield return x;
+        if (context.IsInterrupted) yield break;
+      }
+    }
+
+    private static IEnumerable<Event> TakeItems(Store<object> store, int count, ModelEntity entity, FlowContext context) {
+      var gets = Enumerable.Range(0, count).Select(_ => store.Get(entity.Priority)).ToList();
+      var isCompleted = false;
+      try {
+        foreach (var get in gets) {
+          foreach (var x in context.WaitFor(get)) yield return x;
+          if (context.IsInterrupted) yield break;
+        }
+        isCompleted = true;
+      } finally {
+        if (!isCompleted) {
+          // otherwise, the remaining ones would obtain the returned items
+          foreach (var x in gets) x.Dispose();
+          foreach (var x in gets.Where(x => x.IsTriggered)) store.Put(Item, putPriority: double.NegativeInfinity);
+        }
+      }
+    }
+
+    private static Flow<T> CreateAttach<T>(PreemptiveResource resource, Func<T, double> priority, bool preempt, InterruptedWork? whenInterrupted)
+      => new Flow<T>().Attach(resource, priority, preempt, whenInterrupted == InterruptedWork.Restart ? PreemptionPolicy.Restart : PreemptionPolicy.Resume);
+
+    // The patience is null if there is no limit
+    private Step<ModelEntity> CreateLimit(Step<ModelEntity> step, ChangeableDuration patience)
+      => patience == null ? step : new TimeLimit<ModelEntity>(patience, step, new Flow<ModelEntity>().Do(GiveUp)) { ContinuesAfterwards = true };
+
+    private Func<ModelEntity, Node> CreateChoice(ModelNode node) {
+      var ways = model.Connections.Where(x => x.From == node.Id && x.Role == null).ToList();
       var next = ways.Select(x => nodes[x.To]).ToArray();
-      if (next.Length == 0) return () => null;
-      if (!(node is BranchNode branch)) return () => next[0];
+      if (next.Length == 0) return _ => null;
+      if (node is SplitNode) return entity => entity.Location.Join;
+      if (node is RepeatNode repeat) {
+        var back = nodes[model.Connections.Single(x => x.From == node.Id && x.Role == ConnectionRole.Again).To];
+        var times = repeat.MaxTimes.HasValue ? new UniformDiscrete(repeat.Times, repeat.MaxTimes.Value + 1) : null;
+        return entity => {
+          if (!entity.Remaining.TryGetValue(node.Id, out var remaining)) remaining = times == null ? repeat.Times : Environment.Rand(times);
+          if (remaining <= 1) {
+            entity.Remaining.Remove(node.Id);
+            return next[0];
+          }
+          entity.Remaining[node.Id] = remaining - 1;
+          return back;
+        };
+      }
+      if (!(node is BranchNode branch)) return _ => next[0];
       switch (branch.Routing) {
         case BranchRouting.Weighted:
           var distribution = new EmpiricalNonUniform<Node>(next, GetWeights(model, node).ToArray());
-          return () => Environment.Rand(distribution);
+          return _ => Environment.Rand(distribution);
         case BranchRouting.RoundRobin:
           var index = -1;
-          return () => next[index = (index + 1) % next.Length];
-        case BranchRouting.LeastBusy: return () => next.MinBy(x => x.Step.Count);
+          return _ => next[index = (index + 1) % next.Length];
+        case BranchRouting.LeastBusy: return _ => next.MinBy(x => x.Step.Count);
         default: throw new ArgumentOutOfRangeException(nameof(node));
       }
     }
@@ -452,7 +649,7 @@ namespace SimSharp.Models {
       var machine = machineParts[node.Id];
       machine.Status.Name = node.Name ?? node.Id;
       machine.Processing.Change(node.Processing);
-      machine.Process = CreateProcess(machine, node);
+      UpdateProcess(machine, node);
       if (node.Capacity != previous.Capacity) machine.Status.SetCapacity(node.Capacity);
       UpdateBreakdowns(node);
     }

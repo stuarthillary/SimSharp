@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "name": "Semiconductor line",
+  "description": "Lots of wafers visit the same tools once for each of four layers. Some exposures have to be repeated. The tools break down and are repaired by a technician, what would a second one improve?",
+  "timeUnit": "hours",
+  "run": {
+    "seed": 1,
+    "duration": 8760,
+    "warmUp": 1440
+  },
+  "resources": [
+    {
+      "id": "technicians",
+      "name": "Technicians",
+      "capacity": 1
+    }
+  ],
+  "storages": [],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "normal",
+      "name": "Lots",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 5.1111
+      },
+      "entityName": "Lot",
+      "priority": 2
+    },
+    {
+      "type": "source",
+      "id": "urgent",
+      "name": "Urgent lots",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 46
+      },
+      "entityName": "Urgent",
+      "priority": 1
+    },
+    {
+      "type": "machine",
+      "id": "scanner",
+      "name": "Scanner",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 0.5,
+        "mode": 0.8,
+        "max": 1.1
+      },
+      "breakdown": {
+        "timeToFailure": {
+          "type": "exponential",
+          "mean": 60
+        },
+        "repairTime": {
+          "type": "exponential",
+          "mean": 6
+        },
+        "repairedBy": "technicians",
+        "interruptsOthers": false,
+        "whenInterrupted": "resume"
+      }
+    },
+    {
+      "type": "machine",
+      "id": "inspector",
+      "name": "Inspector",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 0.166667,
+        "mode": 0.25,
+        "max": 0.333333
+      }
+    },
+    {
+      "type": "branch",
+      "id": "quality",
+      "name": "Exposed well?",
+      "routing": "weighted"
+    },
+    {
+      "type": "branch",
+      "id": "chooseEtcher",
+      "name": "Choose etcher",
+      "routing": "leastBusy"
+    },
+    {
+      "type": "machine",
+      "id": "etcher1",
+      "name": "Etcher 1",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 1,
+        "mode": 1.3,
+        "max": 1.6
+      },
+      "breakdown": {
+        "timeToFailure": {
+          "type": "exponential",
+          "mean": 40
+        },
+        "repairTime": {
+          "type": "exponential",
+          "mean": 5
+        },
+        "repairedBy": "technicians",
+        "interruptsOthers": false,
+        "whenInterrupted": "restart"
+      }
+    },
+    {
+      "type": "machine",
+      "id": "etcher2",
+      "name": "Etcher 2",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 1,
+        "mode": 1.3,
+        "max": 1.6
+      },
+      "breakdown": {
+        "timeToFailure": {
+          "type": "exponential",
+          "mean": 40
+        },
+        "repairTime": {
+          "type": "exponential",
+          "mean": 5
+        },
+        "repairedBy": "technicians",
+        "interruptsOthers": false,
+        "whenInterrupted": "restart"
+      }
+    },
+    {
+      "type": "machine",
+      "id": "furnace",
+      "name": "Furnace",
+      "capacity": 1,
+      "processing": {
+        "type": "constant",
+        "value": 4
+      },
+      "batchSize": 6,
+      "maxBatchWait": 12,
+      "breakdown": {
+        "timeToFailure": {
+          "type": "exponential",
+          "mean": 100
+        },
+        "repairTime": {
+          "type": "exponential",
+          "mean": 8
+        },
+        "repairedBy": "technicians",
+        "interruptsOthers": false,
+        "whenInterrupted": "restart"
+      }
+    },
+    {
+      "type": "repeat",
+      "id": "layers",
+      "name": "4 layers",
+      "times": 4
+    },
+    {
+      "type": "exit",
+      "id": "done",
+      "name": "Done"
+    }
+  ],
+  "connections": [
+    {
+      "from": "normal",
+      "to": "scanner"
+    },
+    {
+      "from": "urgent",
+      "to": "scanner"
+    },
+    {
+      "from": "scanner",
+      "to": "inspector"
+    },
+    {
+      "from": "inspector",
+      "to": "quality"
+    },
+    {
+      "from": "quality",
+      "to": "chooseEtcher",
+      "weight": 92
+    },
+    {
+      "from": "quality",
+      "to": "scanner",
+      "weight": 8
+    },
+    {
+      "from": "chooseEtcher",
+      "to": "etcher1"
+    },
+    {
+      "from": "chooseEtcher",
+      "to": "etcher2"
+    },
+    {
+      "from": "etcher1",
+      "to": "furnace"
+    },
+    {
+      "from": "etcher2",
+      "to": "furnace"
+    },
+    {
+      "from": "furnace",
+      "to": "layers"
+    },
+    {
+      "from": "layers",
+      "to": "scanner",
+      "role": "again"
+    },
+    {
+      "from": "layers",
+      "to": "done"
+    }
+  ],
+  "layout": {
+    "normal": {
+      "x": 80,
+      "y": 60
+    },
+    "urgent": {
+      "x": 80,
+      "y": 300
+    },
+    "scanner": {
+      "x": 260,
+      "y": 180
+    },
+    "inspector": {
+      "x": 430,
+      "y": 180
+    },
+    "quality": {
+      "x": 600,
+      "y": 180
+    },
+    "chooseEtcher": {
+      "x": 770,
+      "y": 180
+    },
+    "etcher1": {
+      "x": 940,
+      "y": 80
+    },
+    "etcher2": {
+      "x": 940,
+      "y": 280
+    },
+    "furnace": {
+      "x": 1110,
+      "y": 180
+    },
+    "layers": {
+      "x": 1110,
+      "y": 440
+    },
+    "done": {
+      "x": 1280,
+      "y": 440
+    },
+    "technicians": {
+      "x": 770,
+      "y": 440
+    }
+  }
+}

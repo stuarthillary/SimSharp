@@ -202,7 +202,7 @@ async function start(isFast = false) {
     player?.close();
     canvas.clear();
     run = { ...next, settings: getSettings(doc.model), isChanged: false };
-    resultsPanel.start(run.results);
+    resultsPanel.start(run.results, editor.document.model);
     showResults(run.results);
     player = new Player(run, {
       onChange: states => { canvas.update(states); updatePlayer(); },

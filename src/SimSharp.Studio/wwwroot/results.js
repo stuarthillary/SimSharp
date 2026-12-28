@@ -15,13 +15,19 @@ const TOTALS = [
   ['Time in the model, max.', max(x => x.timeInSystem)]
 ];
 const QUEUE = [['Mean queue', mean(x => x.queue)], ['Max. queue', max(x => x.queue)], ['Mean wait', mean(x => x.waitingTime)], ['Max. wait', max(x => x.waitingTime)]];
+const OBTAINED = [...QUEUE, ['Gave up', count(x => x.gaveUp)]];
+// the last item of a column tells whether it is necessary
 const TABLES = [
   { key: 'machines', label: 'Machine', columns: [
     ['Processed', count(x => x.processed)], ['Working', mean(x => x.utilization, percent)], ['Broken', mean(x => x.downtime, percent)], ...QUEUE,
-    ['Gave up', count(x => x.gaveUp)], ['Mean outage', mean(x => x.outageTime)]
+    ['Gave up', count(x => x.gaveUp)], ['Mean outage', mean(x => x.outageTime)],
+    ['Mean batch', mean(x => x.batchSize), model => model.nodes.some(x => x.batchSize)]
   ] },
   { key: 'resources', label: 'Resource', columns: [['In use', mean(x => x.utilization, percent)], ...QUEUE] },
-  { key: 'seizes', label: 'Seize', columns: [['Obtained', count(x => x.obtained)], ...QUEUE, ['Gave up', count(x => x.gaveUp)]] },
+  { key: 'storages', label: 'Storage', columns: [['Mean items', mean(x => x.level)], ['Max. items', max(x => x.level)], ['Mean storage time', mean(x => x.storageTime)], ['Max. storage time', max(x => x.storageTime)]] },
+  { key: 'seizes', label: 'Seize', columns: [['Obtained', count(x => x.obtained)], ...OBTAINED] },
+  { key: 'puts', label: 'Put', columns: [['Completed', count(x => x.obtained)], ...OBTAINED] },
+  { key: 'takes', label: 'Take', columns: [['Completed', count(x => x.obtained)], ...OBTAINED] },
   { key: 'exits', label: 'Exit', columns: [['Completed', count(x => x.completed)], ['Mean time', mean(x => x.timeInSystem)], ['Max. time', max(x => x.timeInSystem)]] }
 ];
 
@@ -39,7 +45,7 @@ export class ResultsPanel {
   }
 
   // Creates the tables for a new run
-  start(results) {
+  start(results, model) {
     this.updates = [];
     const cell = (tag, getText) => {
       const e = create(tag);
@@ -51,13 +57,16 @@ export class ResultsPanel {
     };
     this.note = create('p', { className: 'muted' });
     const totals = create('dl', {}, ...TOTALS.map(([label, getText]) => create('div', {}, create('dt', { textContent: label }), cell('dd', getText))));
-    const tables = TABLES.filter(x => results[x.key].length > 0).map(({ key, label, columns }) => create('table', {},
-      create('thead', {}, create('tr', {}, ...[label, ...columns.map(x => x[0])].map(x => create('th', { scope: 'col', textContent: x })))),
-      create('tbody', {}, ...results[key].map(({ id }, i) => {
-        const name = cell('button', (_, doc) => doc.nameOf(id));
-        name.onclick = () => this.select(id);
-        return create('tr', {}, create('th', { scope: 'row' }, name), ...columns.map(([, getText]) => cell('td', x => getText(x[key][i]))));
-      }))));
+    const tables = TABLES.filter(x => results[x.key].length > 0).map(({ key, label, columns: all }) => {
+      const columns = all.filter(([, , isNecessary]) => !isNecessary || isNecessary(model));
+      return create('table', {},
+        create('thead', {}, create('tr', {}, ...[label, ...columns.map(x => x[0])].map(x => create('th', { scope: 'col', textContent: x })))),
+        create('tbody', {}, ...results[key].map(({ id }, i) => {
+          const name = cell('button', (_, doc) => doc.nameOf(id));
+          name.onclick = () => this.select(id);
+          return create('tr', {}, create('th', { scope: 'row' }, name), ...columns.map(([, getText]) => cell('td', x => getText(x[key][i]))));
+      })));
+    });
     this.root.replaceChildren(this.note, totals, create('div', { className: 'tables' }, ...tables));
   }
 

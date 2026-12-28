@@ -733,6 +733,110 @@ namespace SimSharp.Tests {
     }
     #endregion
 
+    #region Results
+    private static ModelResults GetResults(SimulationModel model, double until = double.PositiveInfinity) {
+      var run = ModelRun.Create(model);
+      run.AdvanceTo(until);
+      return run.GetResults();
+    }
+
+    private static void AssertStatistic(double mean, double max, ResultStatistic actual) {
+      Assert.Equal(mean, actual.Mean, 9);
+      Assert.Equal(max, actual.Max, 9);
+    }
+
+    [Fact]
+    public void ResultsOfAMachineAreAsCalculated() {
+      // arrivals at 2, 4, 6, and 8; processed from 2 to 7 and from 7 to 12; the third one gives up at 10 and the last one waits
+      var model = CreateLine(2, 4, new MachineNode { Id = "m", Processing = Constant(5), Patience = Constant(4) });
+      model.Run.Duration = 11;
+      var results = GetResults(model);
+      Assert.Equal((11.0, 11.0, 1L, 1L), (results.Time, results.MeasuredTime, results.Completed, results.GaveUp));
+      AssertStatistic(5, 5, results.TimeInSystem);
+      AssertStatistic((5 + 7 + 4 + 3) / 11.0, 3, results.Wip);
+      var machine = Assert.Single(results.Machines);
+      Assert.Equal(("m", 1L, 1L), (machine.Id, machine.Processed, machine.GaveUp));
+      AssertStatistic(9 / 11.0, 1, machine.Utilization);
+      AssertStatistic(0, 0, machine.Downtime);
+      AssertStatistic((3 + 4 + 3) / 11.0, 2, machine.Queue);
+      AssertStatistic(1.5, 3, machine.WaitingTime); // 0 and 3
+      Assert.Null(machine.OutageTime);
+      var exit = Assert.Single(results.Exits);
+      Assert.Equal(("out", 1L), (exit.Id, exit.Completed));
+      AssertStatistic(5, 5, exit.TimeInSystem);
+    }
+
+    [Fact]
+    public void ResultsOfAResourceAreAsCalculated() {
+      // held from 1 to 5, 5 to 9, and 9 to 13
+      var model = AddResources(CreateLine(1, 3, Seize("s", "r"), Delay("d", 4), Release("e", "r")), "r");
+      model.Run.Duration = 20;
+      var results = GetResults(model);
+      var resource = Assert.Single(results.Resources);
+      AssertStatistic(12 / 20.0, 1, resource.Utilization);
+      AssertStatistic((3 + 6) / 20.0, 2, resource.Queue);
+      AssertStatistic(3, 6, resource.WaitingTime);
+      var seize = Assert.Single(results.Seizes);
+      Assert.Equal(("s", 3L, 0L), (seize.Id, seize.Obtained, seize.GaveUp));
+      AssertStatistic((3 + 6) / 20.0, 2, seize.Queue);
+      AssertStatistic(3, 6, seize.WaitingTime);
+      Assert.Empty(results.Machines);
+    }
+
+    [Fact]
+    public void ResultsIncludeBreakdowns() {
+      // broken from 6 to 11 and from 17 to 22, processed from 1 to 6 and from 11 to 16
+      var model = CreateLine(1, 1, new MachineNode { Id = "m", Processing = Constant(10), Breakdown = new Breakdown { TimeToFailure = Constant(6), RepairTime = Constant(5) } });
+      model.Run.Duration = 20;
+      var machine = GetResults(model).Machines.Single();
+      AssertStatistic(0.5, 1, machine.Utilization);
+      AssertStatistic(8 / 20.0, 1, machine.Downtime);
+      AssertStatistic(5, 5, machine.OutageTime);
+      AssertStatistic(0, 0, machine.WaitingTime); // it was interrupted later
+    }
+
+    [Fact]
+    public void ResultsDoNotIncludeTheWarmUp() {
+      var model = CreateLine(2, 4, new MachineNode { Id = "m", Processing = Constant(5), Patience = Constant(1) });
+      model.Run.WarmUp = 6;
+      model.Run.Duration = 4;
+      var results = GetResults(model, 5.5); // the second one has given up at 5
+      Assert.Equal((0.0, 0L, 0L), (results.MeasuredTime, results.Completed, results.GaveUp));
+      Assert.Null(results.Wip);
+      Assert.Null(results.TimeInSystem);
+      Assert.Null(results.Machines.Single().Utilization);
+      results = GetResults(model); // the first one is completed and the third one starts at 7, the last one gives up at 9
+      Assert.Equal((4.0, 1L, 1L), (results.MeasuredTime, results.Completed, results.GaveUp));
+      AssertStatistic(1, 1, results.Machines.Single().Utilization);
+      AssertStatistic((1 + 1) / 4.0, 1, results.Machines.Single().Queue);
+    }
+
+    [Fact]
+    public void ResultsAreSeparateForEachExit() {
+      var model = CreateLine(1, 4, new BranchNode { Id = "b", Routing = BranchRouting.RoundRobin });
+      model.Nodes.Add(Delay("d", 3));
+      model.Nodes.Add(new ExitNode { Id = "late" });
+      model.Connections.Add(Connect("b", "d"));
+      model.Connections.Add(Connect("d", "late"));
+      var results = GetResults(model);
+      Assert.Equal(new[] { ("out", 2L, 0.0), ("late", 2L, 3.0) }, results.Exits.Select(x => (x.Id, x.Completed, x.TimeInSystem.Mean)));
+      AssertStatistic(1.5, 3, results.TimeInSystem);
+    }
+
+    [Fact]
+    public void ResultsConsiderAChangedCapacity() {
+      var model = AddResources(CreateLine(1, 1, Seize("s", "r"), Delay("d", 100)), "r");
+      model.Resources[0].Capacity = 2;
+      model.Run.Duration = 21;
+      var run = ModelRun.Create(model);
+      run.AdvanceTo(11);
+      model.Resources[0].Capacity = 1;
+      run.ChangeSettings(model);
+      run.Run();
+      AssertStatistic((10 * 0.5 + 10) / 21, 1, run.GetResults().Resources.Single().Utilization);
+    }
+    #endregion
+
     #region Files
     [Fact]
     public void SavedModelIsIdentical() {

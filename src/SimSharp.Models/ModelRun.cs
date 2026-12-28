@@ -40,6 +40,8 @@ namespace SimSharp.Models {
     private sealed class Machine {
       public MachineStatus Status;
       public ChangeableDuration Processing, Patience, TimeToFailure, RepairTime;
+      /// <summary>The time until an entity obtains the machine.</summary>
+      public SampleMonitor WaitingTime;
       public Flow<ModelEntity> Process;
       public Flow<MachineStatus> Repair;
       /// <summary>Those that can break down, and retired ones until their repair is completed.</summary>
@@ -70,6 +72,8 @@ namespace SimSharp.Models {
     private readonly Dictionary<string, Seizing> seizing = new Dictionary<string, Seizing>();
     private readonly Dictionary<string, Machine> machineParts = new Dictionary<string, Machine>();
     private readonly Dictionary<string, ChangeableDuration> delays = new Dictionary<string, ChangeableDuration>();
+    private readonly Dictionary<string, SampleMonitor> exits = new Dictionary<string, SampleMonitor>();
+    private readonly Dictionary<string, long> gaveUp = new Dictionary<string, long>();
     private readonly Dictionary<string, Node> nodes = new Dictionary<string, Node>();
     private SimulationModel model; // a copy with the current settings
     private SimTime end;
@@ -111,6 +115,7 @@ namespace SimSharp.Models {
         var name = x.Name ?? x.Id;
         resources.Add(x.Id, new ChangeableResource(Environment, x.Capacity) {
           Utilization = Add(new TimeSeriesMonitor(Environment, 0, "Utilization of " + name)),
+          QueueLength = Add(new TimeSeriesMonitor(Environment, 0, "Queue length of " + name)),
           WaitingTime = Add(new SampleMonitor("Waiting time for " + name))
         });
       }
@@ -120,7 +125,11 @@ namespace SimSharp.Models {
       foreach (var x in model.Nodes.OfType<MachineNode>()) UpdateBreakdowns(x);
       flow = new Flow<ModelEntity> { WIP = WIP }
         .RepeatWhile(MoveOn, x => x.Distribute(entity => entity.Location.Step))
-        .Do((_, context) => TimeInSystem.Add(Environment.ToDouble(Environment.NowT - context.StartTime)));
+        .Do((entity, context) => {
+          var time = Environment.ToDouble(Environment.NowT - context.StartTime);
+          TimeInSystem.Add(time);
+          exits[entity.Location.Id].Add(time);
+        });
       foreach (var x in model.Nodes.OfType<SourceNode>()) {
         var source = new Source {
           Settings = x,
@@ -269,6 +278,54 @@ namespace SimSharp.Models {
       return time <= 0 ? SimTime.Zero : SimTime.Zero + Environment.ToDuration(time);
     }
 
+    /// <summary>
+    /// The statistics from the end of the warm-up until now. If settings were changed during the run, they include the time before.
+    /// </summary>
+    public ModelResults GetResults() {
+      return new ModelResults {
+        Time = Now,
+        MeasuredTime = Math.Max(0, Now - WarmUpEnd),
+        Wip = ResultStatistic.Create(WIP),
+        TimeInSystem = ResultStatistic.Create(TimeInSystem),
+        Completed = TimeInSystem.Count,
+        GaveUp = gaveUp.Values.Sum(),
+        Machines = model.Nodes.OfType<MachineNode>().Select(x => {
+          var machine = machines[x.Id];
+          return new MachineResults {
+            Id = x.Id,
+            Processed = ResultStatistic.GetCount(nodes[x.Id].Step.LeadTime),
+            GaveUp = gaveUp[x.Id],
+            Utilization = ResultStatistic.Create(machine.Utilization),
+            Downtime = ResultStatistic.Create(machine.Downtime),
+            Queue = ResultStatistic.Create(machine.QueueLength),
+            WaitingTime = ResultStatistic.Create(machineParts[x.Id].WaitingTime),
+            OutageTime = ResultStatistic.Create(machine.OutageTime)
+          };
+        }).ToList(),
+        Resources = model.Resources.Select(x => new ResourceResults {
+          Id = x.Id,
+          Utilization = ResultStatistic.Create(resources[x.Id].Utilization),
+          Queue = ResultStatistic.Create(resources[x.Id].QueueLength),
+          WaitingTime = ResultStatistic.Create(resources[x.Id].WaitingTime)
+        }).ToList(),
+        Seizes = model.Nodes.OfType<SeizeNode>().Select(x => {
+          var step = nodes[x.Id].Step; // entities are only there while they wait
+          return new SeizeResults {
+            Id = x.Id,
+            Obtained = ResultStatistic.GetCount(step.LeadTime),
+            GaveUp = gaveUp[x.Id],
+            Queue = ResultStatistic.Create(step.WIP),
+            WaitingTime = ResultStatistic.Create(step.LeadTime)
+          };
+        }).ToList(),
+        Exits = model.Nodes.OfType<ExitNode>().Select(x => new ExitResults {
+          Id = x.Id,
+          Completed = exits[x.Id].Count,
+          TimeInSystem = ResultStatistic.Create(exits[x.Id])
+        }).ToList()
+      };
+    }
+
     private T Add<T>(T monitor) where T : IMonitor {
       monitors.Add(monitor);
       return monitor;
@@ -287,7 +344,14 @@ namespace SimSharp.Models {
         WIP = Add(new TimeSeriesMonitor(Environment, 0, "Entities at " + (node.Name ?? node.Id))),
         LeadTime = Add(new SampleMonitor("Time at " + (node.Name ?? node.Id)))
       };
+      if (node is MachineNode || node is SeizeNode) {
+        gaveUp.Add(node.Id, 0);
+        step.Left += (_, __) => { if (!isWarmingUp) gaveUp[node.Id]++; };
+      }
       switch (node) {
+        case ExitNode _:
+          exits.Add(node.Id, Add(new SampleMonitor("Time in the model until " + step.Name)));
+          return step;
         case DelayNode x:
           var duration = new ChangeableDuration(unit, x.Duration);
           delays.Add(x.Id, duration);
@@ -307,6 +371,7 @@ namespace SimSharp.Models {
           Add(machine.OutageTime);
           var machinePart = new Machine {
             Status = machine,
+            WaitingTime = Add(new SampleMonitor("Waiting time at " + step.Name)),
             Processing = new ChangeableDuration(unit, x.Processing),
             Patience = new ChangeableDuration(unit),
             TimeToFailure = new ChangeableDuration(unit),
@@ -322,7 +387,10 @@ namespace SimSharp.Models {
     // Entities that are already there continue with the previous process if it is replaced
     private static Flow<ModelEntity> CreateProcess(Machine machine, MachineNode node) {
       machine.Patience.Change(node.Patience);
-      return CreateAttach(machine.Status.Resource, false, node.Breakdown?.WhenInterrupted, node.Patience == null ? null : machine.Patience)
+      var attach = CreateAttach(machine.Status.Resource, false, node.Breakdown?.WhenInterrupted, node.Patience == null ? null : machine.Patience);
+      attach.LeadTime = machine.WaitingTime;
+      return new Flow<ModelEntity>()
+        .Then(attach)
         .Delay(machine.Processing)
         .Detach(machine.Status.Resource);
     }

@@ -25,14 +25,26 @@ button:not(:disabled) { cursor: pointer; }
 button:disabled { opacity: .5; }
 button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .primary { min-width: 84px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-main { display: grid; grid-template-columns: auto minmax(0, 1fr) 280px; gap: 12px; flex: 1; min-height: 0; margin-top: 12px; }
-#canvas { grid-column: 2; }
-#palette { grid-column: 1; width: 130px; overflow-y: auto; }
+main { display: grid; grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr) 280px; gap: 12px; flex: 1; min-height: 0; margin-top: 12px; }
+#canvas { grid-area: 1 / 2; }
+#palette { grid-area: 1 / 1 / 3; width: 130px; overflow-y: auto; }
 #palette p { margin: 0 0 8px; line-height: 1.35; }
 .palette-item { display: block; width: 100%; margin-bottom: 6px; text-align: left; touch-action: none; }
 .palette-item:not(:disabled) { cursor: grab; }
 .ghost { position: fixed; left: 0; top: 0; padding: 18px 24px; background: var(--surface); border: 1.5px solid var(--accent); border-radius: 8px; opacity: .85; pointer-events: none; }
-aside { grid-column: 3; overflow-y: auto; }
+aside { grid-area: 1 / 3 / 3; overflow-y: auto; }
+#results { grid-area: 2 / 2; max-height: 40vh; overflow: auto; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+#results p { margin: 0 0 8px; }
+#results dl { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0 0 10px; }
+#results dt { color: var(--muted); }
+#results dd { margin: 0; font-size: 17px; font-weight: 600; }
+.tables { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 28px; }
+#results table { border-collapse: collapse; }
+#results th, #results td { padding: 2px 8px; text-align: right; white-space: nowrap; }
+#results tr > :first-child { padding-left: 0; text-align: left; }
+#results thead th { color: var(--muted); font-weight: normal; border-bottom: 1px solid var(--line); }
+#results tbody button { padding: 0; border: 0; background: none; text-align: left; }
+#results tbody button:hover { text-decoration: underline; }
 #properties, #problems:not(:empty) { margin: 0 0 12px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
 #problems button { display: block; width: 100%; margin-top: 4px; padding: 4px 8px; text-align: left; font-size: 13px; background: var(--broken); border: 0; overflow-wrap: anywhere; }
 #properties fieldset { margin: 0 0 10px; padding: 6px 10px 2px; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
@@ -45,8 +57,8 @@ legend { font-size: 13px; color: var(--muted); }
 .field input:not([type=checkbox]), .field select, .field textarea { width: 100%; padding: 4px 8px; font: inherit; color: inherit; background: var(--background); border: 1px solid var(--line); border-radius: 5px; }
 @media (max-width: 800px) {
   body { height: auto; }
-  main { grid-template-columns: minmax(0, 1fr); }
-  #palette, #canvas, aside { grid-column: 1; width: 100%; }
+  main { grid-template: none / minmax(0, 1fr); }
+  #palette, #canvas, #results, aside { grid-area: auto / 1; width: 100%; }
   #palette { display: flex; flex-wrap: wrap; gap: 6px; }
   .palette-item { width: auto; margin: 0; }
   #canvas { height: 60vh !important; }

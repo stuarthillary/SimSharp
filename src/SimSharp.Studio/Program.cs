@@ -92,7 +92,7 @@ namespace SimSharp.Studio {
     private static IResult CreateRun(SimulationModel model, RunStore runs) {
       try {
         var live = new LiveRun(model);
-        return Results.Ok(new { Id = runs.Add(live), live.Run.WarmUpEnd, live.Run.End, States = live.InitialStates });
+        return Results.Ok(new { Id = runs.Add(live), live.Run.WarmUpEnd, live.Run.End, States = live.InitialStates, Results = live.Run.GetResults() });
       } catch (ModelValidationException e) {
         return Problems(e);
       }
@@ -104,7 +104,7 @@ namespace SimSharp.Studio {
       lock (live) {
         try {
           var states = simulate(live);
-          return Results.Ok(new { live.Run.Now, live.Run.End, live.Run.IsFinished, States = states });
+          return Results.Ok(new { live.Run.Now, live.Run.End, live.Run.IsFinished, States = states, Results = live.Run.GetResults() });
         } catch (ModelValidationException e) {
           return Problems(e); // it continues with the previous settings
         } catch (Exception e) {

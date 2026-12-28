@@ -19,16 +19,18 @@ export async function send(method, url, body) {
 export const post = (url, body) => send('POST', url, body);
 
 export class Player {
-  // onChange is called with the new states whenever something has changed, onError when the run cannot continue
-  constructor(run, { onChange, onError }) {
+  // onChange is called with the new states whenever something has changed, onResults with the results up to the displayed time, onError when the run cannot continue
+  constructor(run, { onChange, onResults, onError }) {
     this.url = '/api/runs/' + run.id;
     this.end = run.end;
     this.onChange = onChange;
+    this.onResults = onResults;
     this.onError = onError;
     this.time = 0; // what is displayed
     this.now = 0; // what is simulated
     this.isSimulated = false;
     this.states = []; // those that are not displayed yet
+    this.results = [];
     // either the time units ('time') or the changes ('changes') per second
     this.speed = { mode: 'time', value: 1 };
     this.playing = this.stepping = this.closed = false;
@@ -47,6 +49,7 @@ export class Player {
       this.end = result.end;
       this.isSimulated = result.isFinished;
       this.states.push(...result.states);
+      this.results.push(result.results);
     }).finally(() => this.pending--);
     this.queue = request.catch(() => {});
     return request;
@@ -64,7 +67,10 @@ export class Player {
     this.time = time;
     let count = 0;
     while (count < this.states.length && this.states[count].time <= time) count++;
-    if (!this.closed) this.onChange(this.states.splice(0, count));
+    if (this.closed) return;
+    this.onChange(this.states.splice(0, count));
+    const results = this.results.splice(0, this.results.filter(x => x.time <= time).length).at(-1);
+    if (results) this.onResults(results);
   }
 
   play() {

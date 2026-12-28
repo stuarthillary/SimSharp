@@ -440,7 +440,9 @@ Then open http://localhost:5180, or choose another port with `--port`. Without `
 
 *Run* plays the model in the same drawing. It can be paused, continued until the next change, and played at different speeds. The time either passes steadily, or the periods in which nothing changes are skipped.
 
-The settings can also be changed while the model plays or is paused, e.g., to see what a second technician would do. The run continues with them immediately, and *Restart* uses them from the beginning:
+The results are displayed below the drawing and updated while the model plays: how many entities were completed or gave up and how long they took, how much machines and resources are used, and how long entities wait for them. They start after the warm-up. Click on a name to select the element.
+
+The settings can also be changed while the model plays or is paused, e.g., to see what a second technician would do. The run continues with them immediately, and *Restart* uses them from the beginning. The results of a run include the time before a change, so restart it to compare settings:
 
 * What has already begun keeps its duration, e.g., an entity that is processed. The time until the next arrival or breakdown starts again if its distribution is changed.
 * If a capacity is reduced, nobody is interrupted. For some time, there may be more in use than available.
@@ -455,7 +457,7 @@ foreach (var state in live.AdvanceTo(60)) // or Step() until the next change
   Console.WriteLine($"{state.Time}: {state.Active} active and {state.Waiting} waiting at {state.Id}");
 ```
 
-`ChangeSettings` of `LiveRun` and `ModelRun` continues with the settings of a changed model.
+`ModelRun.GetResults` returns the statistics between the end of the warm-up and the current time, e.g., `live.Run.GetResults().Machines[0].Utilization.Mean`. `ChangeSettings` of `LiveRun` and `ModelRun` continues with the settings of a changed model.
 
 ### Samples
 

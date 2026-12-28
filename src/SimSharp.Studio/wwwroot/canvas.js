@@ -207,6 +207,14 @@ export class Canvas {
     }
   }
 
+  // Displays the states after many changes that were not displayed, without any movements
+  skipTo(states) {
+    for (const x of states) this.states.set(x.id, x);
+    this.entities.clear();
+    this.layer.replaceChildren();
+    this.update([...this.states.values()]);
+  }
+
   createEntity(id, name) {
     const e = svg('g', { class: 'entity' });
     e.append(svg('title', {}, name), svg('circle', { r: 11 }), svg('text', { y: 3 }, id.slice(id.lastIndexOf('/') + 1)));

@@ -73,10 +73,12 @@ function update() {
 }
 
 function updatePlayer() {
-  $('play').textContent = player.playing ? 'Pause' : 'Play';
-  $('play').disabled = $('step').disabled = player.closed || player.finished;
+  $('play').textContent = player.playing || player.forwarding ? 'Pause' : 'Play';
+  $('play').disabled = player.closed || player.finished;
+  $('step').disabled = $('forward').disabled = player.closed || player.finished || player.forwarding;
+  $('canvas').classList.toggle('skipping', player.forwarding);
   const time = player.time.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const phase = player.finished ? ' (finished)' : player.time < run.warmUpEnd ? ' (warm-up)' : '';
+  const phase = player.forwarding ? ' (fast-forward)' : player.finished ? ' (finished)' : player.time < run.warmUpEnd ? ' (warm-up)' : '';
   $('clock').textContent = time + ' ' + doc.model.timeUnit + phase;
   $('progress').value = player.time / player.end;
 }
@@ -188,10 +190,10 @@ async function save() {
 }
 
 // Runs
-async function start() {
+async function start(isFast = false) {
   editor.commitInput();
   showMessage(null);
-  $('run').disabled = $('restart').disabled = true;
+  $('run').disabled = $('restart').disabled = $('forward').disabled = true;
   const { text } = doc;
   try {
     const next = await post('/api/runs', text);
@@ -204,17 +206,19 @@ async function start() {
     showResults(run.results);
     player = new Player(run, {
       onChange: states => { canvas.update(states); updatePlayer(); },
+      onSkipped: states => { canvas.skipTo(states); updatePlayer(); },
       onResults: showResults,
       onError: e => { showMessage(e.message); updatePlayer(); }
     });
     player.speed = parseSpeed($('speed').value);
+    if (isFast) areResultsVisible = true;
     showProblems([]);
     canvas.update(run.states);
     render();
     renderProperties();
     update();
     if (wasEditing) canvas.fit(); // there is less space because of the results
-    player.play();
+    if (isFast) player.fastForward(); else player.play();
   } catch (e) {
     if (e.problems?.some(x => x.elementId) || problems.length > 0) {
       showProblems(e.problems);
@@ -222,13 +226,16 @@ async function start() {
       showMessage('The model cannot run yet, see the list of problems.');
     } else showMessage(e.message);
   } finally {
-    $('run').disabled = $('restart').disabled = false;
+    $('run').disabled = $('restart').disabled = $('forward').disabled = false;
+    if (run) updatePlayer();
   }
 }
 function stop() {
   player.close();
   run = player = null;
   canvas.clear();
+  $('canvas').classList.remove('skipping');
+  $('forward').disabled = false;
   showMessage(null);
   render();
   renderProperties();
@@ -255,8 +262,14 @@ for (const [mode, label, values] of [
 }
 $('speed').value = 'time:5';
 $('speed').onchange = e => { if (player) player.speed = parseSpeed(e.target.value); };
-$('run').onclick = $('restart').onclick = start;
-$('play').onclick = () => player.playing ? player.pause() : player.play();
+$('run').onclick = $('restart').onclick = () => start();
+$('forward').onclick = () => {
+  if (!run) return start(true);
+  areResultsVisible = true;
+  player.fastForward();
+  update();
+};
+$('play').onclick = () => player.playing || player.forwarding ? player.pause() : player.play();
 $('step').onclick = () => player.step();
 $('edit').onclick = stop;
 $('toggle-results').onclick = () => { areResultsVisible = !areResultsVisible; update(); canvas.fit(); };

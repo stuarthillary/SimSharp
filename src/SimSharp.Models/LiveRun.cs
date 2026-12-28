@@ -109,6 +109,14 @@ namespace SimSharp.Models {
     }
 
     /// <summary>
+    /// Simulates as fast as possible for a short time, or until the end. This only returns the last state of everything that has
+    /// changed, which is much faster than <see cref="AdvanceTo"/>. Repeat it until the run is finished.
+    /// </summary>
+    public IReadOnlyList<LiveState> FastForward() {
+      return Simulate(double.PositiveInfinity, int.MaxValue, onlyLast: true);
+    }
+
+    /// <summary>
     /// Changes the settings of the run, see <see cref="ModelRun.ChangeSettings"/>. Returns the current state of all nodes and resources.
     /// </summary>
     /// <exception cref="ModelValidationException">Thrown when the settings cannot be used. The run can continue with the previous ones.</exception>
@@ -119,7 +127,7 @@ namespace SimSharp.Models {
       return TakeChanges();
     }
 
-    private IReadOnlyList<LiveState> Simulate(double until, int maxSteps) {
+    private IReadOnlyList<LiveState> Simulate(double until, int maxSteps, bool onlyLast = false) {
       if (HasFailed) throw new InvalidOperationException("The simulation has failed and cannot be continued.");
       var result = new List<LiveState>();
       var steps = 0;
@@ -128,12 +136,15 @@ namespace SimSharp.Models {
         while (!Run.IsFinished && Run.Now < until && steps < maxSteps && result.Count < MaxChanges && watch.Elapsed < MaxComputingTime) {
           var before = (Run.Environment.NowT, Run.Environment.ProcessedEvents);
           Run.AdvanceToNextEvents(until);
-          var changes = TakeChanges();
-          if (changes.Count > 0) steps++;
-          result.AddRange(changes);
+          if (!onlyLast) {
+            var changes = TakeChanges();
+            if (changes.Count > 0) steps++;
+            result.AddRange(changes);
+          }
           // the time may be too close to the current one to be represented
           if ((Run.Environment.NowT, Run.Environment.ProcessedEvents) == before) break;
         }
+        if (onlyLast) result = TakeChanges();
       } catch {
         HasFailed = true;
         throw;

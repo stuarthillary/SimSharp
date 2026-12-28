@@ -19,11 +19,13 @@ export async function send(method, url, body) {
 export const post = (url, body) => send('POST', url, body);
 
 export class Player {
-  // onChange is called with the new states whenever something has changed, onResults with the results up to the displayed time, onError when the run cannot continue
-  constructor(run, { onChange, onResults, onError }) {
+  // onChange is called with the new states whenever something has changed, onResults with the results up to the displayed time, onError when the run cannot continue.
+  // While it is fast-forwarded, the states are not displayed. Afterwards, onSkipped is called with the last ones
+  constructor(run, { onChange, onSkipped, onResults, onError }) {
     this.url = '/api/runs/' + run.id;
     this.end = run.end;
     this.onChange = onChange;
+    this.onSkipped = onSkipped;
     this.onResults = onResults;
     this.onError = onError;
     this.time = 0; // what is displayed
@@ -33,7 +35,9 @@ export class Player {
     this.results = [];
     // either the time units ('time') or the changes ('changes') per second
     this.speed = { mode: 'time', value: 1 };
-    this.playing = this.stepping = this.closed = false;
+    this.playing = this.stepping = this.forwarding = this.closed = false;
+    this.forward = null; // completed when it is not fast-forwarded anymore
+    this.skipped = new Map(); // the last state of each element
     this.queue = Promise.resolve(); // there is only one request at a time
     this.pending = 0;
   }
@@ -68,13 +72,15 @@ export class Player {
     let count = 0;
     while (count < this.states.length && this.states[count].time <= time) count++;
     if (this.closed) return;
-    this.onChange(this.states.splice(0, count));
+    const states = this.states.splice(0, count);
+    if (this.forwarding) for (const x of states) this.skipped.set(x.id, x);
+    this.onChange(this.forwarding ? [] : states);
     const results = this.results.splice(0, this.results.filter(x => x.time <= time).length).at(-1);
     if (results) this.onResults(results);
   }
 
   play() {
-    if (this.playing || this.stepping || this.closed || this.finished) return;
+    if (this.playing || this.stepping || this.forwarding || this.closed || this.finished) return;
     this.playing = true;
     let last = performance.now();
     let budget = 1; // the number of changes to display, the first one immediately
@@ -110,6 +116,10 @@ export class Player {
 
   // Afterwards, everything that was simulated is displayed, i.e., changes of the settings apply to what is visible
   async pause() {
+    if (this.forwarding) {
+      this.stopRequested = true;
+      return this.forward;
+    }
     this.playing = false;
     this.onChange([]);
     await this.queue;
@@ -118,12 +128,34 @@ export class Player {
 
   // Continues until the next change
   async step() {
-    if (this.stepping || this.closed || this.finished) return;
+    if (this.stepping || this.forwarding || this.closed || this.finished) return;
     this.stepping = true;
     await this.pause();
     do await this.load('/step'); while (this.states.length === 0 && !this.isSimulated && !this.closed);
     this.stepping = false;
     if (!this.closed) this.show(this.now);
+  }
+
+  // Simulates as fast as possible until the end or until it is paused
+  fastForward() {
+    if (this.stepping || this.forwarding || this.closed || this.finished) return;
+    this.playing = false;
+    this.forwarding = true;
+    this.stopRequested = false;
+    this.forward = this.runForward();
+  }
+  async runForward() {
+    this.onChange([]);
+    await this.queue;
+    this.show(this.now);
+    while (!this.stopRequested && !this.isSimulated && !this.closed) {
+      await this.load('/fast-forward');
+      this.show(this.now);
+    }
+    this.forwarding = false;
+    if (this.closed) return;
+    this.onSkipped([...this.skipped.values()]);
+    this.skipped.clear();
   }
 
   // Throws if the settings cannot be used, the run can continue with the previous ones
@@ -132,5 +164,5 @@ export class Player {
     if (!this.closed) this.show(this.now);
   }
 
-  close() { this.playing = false; this.closed = true; }
+  close() { this.playing = this.forwarding = false; this.closed = true; }
 }

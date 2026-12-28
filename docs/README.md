@@ -440,6 +440,8 @@ Then open http://localhost:5180, or choose another port with `--port`. Without `
 
 *Run* plays the model in the same drawing. It can be paused, continued until the next change, and played at different speeds. The time either passes steadily, or the periods in which nothing changes are skipped.
 
+*Fast-forward* runs the model as fast as possible, either from the beginning or from the current time. Only the results are updated in the meantime, the drawing follows when the run is paused or finished.
+
 The results are displayed below the drawing and updated while the model plays: how many entities were completed or gave up and how long they took, how much machines and resources are used, and how long entities wait for them. They start after the warm-up. Click on a name to select the element.
 
 The settings can also be changed while the model plays or is paused, e.g., to see what a second technician would do. The run continues with them immediately, and *Restart* uses them from the beginning. The results of a run include the time before a change, so restart it to compare settings:

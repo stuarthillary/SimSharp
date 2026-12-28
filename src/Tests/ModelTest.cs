@@ -733,6 +733,34 @@ namespace SimSharp.Tests {
     }
     #endregion
 
+    #region Fast-forward
+    [Theory]
+    [InlineData("Workshop.json")]
+    [InlineData("RepairShop.json")]
+    public void FastForwardLeadsToTheSameStatesAndResults(string file) {
+      var model = SimulationModel.Load(Path.Combine(AppContext.BaseDirectory, "Models", file));
+      model.Run.Duration = 5000;
+      var slow = new LiveRun(model);
+      var expected = slow.InitialStates.ToDictionary(x => x.Id);
+      while (!slow.Run.IsFinished) foreach (var x in slow.AdvanceTo(double.PositiveInfinity)) expected[x.Id] = x;
+
+      var fast = new LiveRun(model);
+      var actual = fast.InitialStates.ToDictionary(x => x.Id);
+      foreach (var x in fast.AdvanceTo(1000)) actual[x.Id] = x;
+      while (!fast.Run.IsFinished) {
+        var states = fast.FastForward();
+        Assert.Equal(states.Count, states.Select(x => x.Id).Distinct().Count());
+        foreach (var x in states) actual[x.Id] = x;
+      }
+      Assert.Empty(fast.FastForward());
+      string GetText(LiveState x, bool isExit) => string.Join("|", x.Waiting, x.Active, x.Broken, x.GaveUp, x.Total,
+        string.Join(",", x.WaitingItems.Select(i => i.Name)), isExit ? "" : string.Join(",", x.ActiveItems.Select(i => i.Name)));
+      var exits = model.Nodes.OfType<ExitNode>().Select(x => x.Id).ToHashSet(); // they list all that have arrived in the meantime
+      foreach (var id in expected.Keys) Assert.Equal(GetText(expected[id], exits.Contains(id)), GetText(actual[id], exits.Contains(id)));
+      Assert.Equal(System.Text.Json.JsonSerializer.Serialize(slow.Run.GetResults()), System.Text.Json.JsonSerializer.Serialize(fast.Run.GetResults()));
+    }
+    #endregion
+
     #region Results
     private static ModelResults GetResults(SimulationModel model, double until = double.PositiveInfinity) {
       var run = ModelRun.Create(model);

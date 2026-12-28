@@ -63,6 +63,7 @@ namespace SimSharp.Studio {
         => Results.Ok(new { Model = JsonNode.Parse(model.ToJson()), Problems = ModelValidator.Validate(model) })));
       app.MapPost("/api/runs", (HttpRequest request) => ReadModel(request, model => CreateRun(model, runs)));
       app.MapPost("/api/runs/{id}/advance", (string id, double until) => Continue(runs, id, x => x.AdvanceTo(until), app.Logger));
+      app.MapPost("/api/runs/{id}/fast-forward", (string id) => Continue(runs, id, x => x.FastForward(), app.Logger));
       app.MapPost("/api/runs/{id}/settings", (string id, HttpRequest request) => ReadModel(request, model => Continue(runs, id, x => x.ChangeSettings(model), app.Logger)));
       app.MapPost("/api/runs/{id}/step", (string id, int count = 1) => Continue(runs, id, x => x.Step(Math.Max(1, count)), app.Logger));
 

@@ -1,0 +1,434 @@
+{
+  "version": 1,
+  "name": "Container port",
+  "description": "A tug tows ships to one of three berths, where cranes unload them into the yard. Some of them are refueled in the meantime. Trucks collect the containers. In contrast to the sample, each crane can work at any berth.",
+  "timeUnit": "hours",
+  "run": {
+    "seed": 1,
+    "duration": 2160,
+    "warmUp": 240
+  },
+  "resources": [
+    {
+      "id": "berths",
+      "name": "Berths",
+      "capacity": 3
+    },
+    {
+      "id": "tugs",
+      "name": "Tugs",
+      "capacity": 2
+    },
+    {
+      "id": "repairCrew",
+      "name": "Repair crew",
+      "capacity": 1
+    }
+  ],
+  "storages": [
+    {
+      "id": "yard",
+      "name": "Yard",
+      "capacity": 120,
+      "initial": 0
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "ships",
+      "name": "Ships",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 1.7
+      },
+      "entityName": "Ship",
+      "priority": 1
+    },
+    {
+      "type": "seize",
+      "id": "getBerth",
+      "name": "Wait for berth",
+      "resource": "berths",
+      "interruptsOthers": false,
+      "whenInterrupted": "resume",
+      "patience": {
+        "type": "constant",
+        "value": 12
+      }
+    },
+    {
+      "type": "seize",
+      "id": "getTug",
+      "name": "Wait for tug",
+      "resource": "tugs",
+      "interruptsOthers": false,
+      "whenInterrupted": "resume"
+    },
+    {
+      "type": "delay",
+      "id": "towIn",
+      "name": "Tow in",
+      "duration": {
+        "type": "constant",
+        "value": 0.5
+      }
+    },
+    {
+      "type": "release",
+      "id": "freeTug",
+      "name": "Release tug",
+      "resource": "tugs"
+    },
+    {
+      "type": "split",
+      "id": "atBerth",
+      "name": "At the berth"
+    },
+    {
+      "type": "machine",
+      "id": "cranes",
+      "name": "Cranes",
+      "capacity": 3,
+      "processing": {
+        "type": "triangular",
+        "min": 0.05,
+        "mode": 0.083334,
+        "max": 0.116667
+      },
+      "breakdown": {
+        "timeToFailure": {
+          "type": "exponential",
+          "mean": 150
+        },
+        "repairTime": {
+          "type": "exponential",
+          "mean": 5
+        },
+        "repairedBy": "repairCrew",
+        "interruptsOthers": false,
+        "whenInterrupted": "resume"
+      }
+    },
+    {
+      "type": "put",
+      "id": "unload",
+      "name": "Unload",
+      "storage": "yard",
+      "count": 1,
+      "whenFull": "wait"
+    },
+    {
+      "type": "repeat",
+      "id": "containers",
+      "name": "All containers",
+      "times": 20,
+      "maxTimes": 49
+    },
+    {
+      "type": "branch",
+      "id": "fuel",
+      "name": "Needs fuel?",
+      "routing": "weighted"
+    },
+    {
+      "type": "machine",
+      "id": "fuelBarge",
+      "name": "Fuel barge",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 1,
+        "mode": 1.5,
+        "max": 2
+      }
+    },
+    {
+      "type": "join",
+      "id": "ready",
+      "name": "Ready"
+    },
+    {
+      "type": "seize",
+      "id": "getTug2",
+      "name": "Wait for tug",
+      "resource": "tugs",
+      "interruptsOthers": false,
+      "whenInterrupted": "resume"
+    },
+    {
+      "type": "release",
+      "id": "freeBerth",
+      "name": "Leave berth",
+      "resource": "berths"
+    },
+    {
+      "type": "delay",
+      "id": "towOut",
+      "name": "Tow out",
+      "duration": {
+        "type": "constant",
+        "value": 0.5
+      }
+    },
+    {
+      "type": "exit",
+      "id": "departed",
+      "name": "Departed"
+    },
+    {
+      "type": "exit",
+      "id": "diverted",
+      "name": "Diverted"
+    },
+    {
+      "type": "source",
+      "id": "trucks",
+      "name": "Trucks",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 0.0416667
+      },
+      "entityName": "Truck",
+      "priority": 1
+    },
+    {
+      "type": "take",
+      "id": "getContainer",
+      "name": "Get container",
+      "storage": "yard",
+      "count": 1,
+      "patience": {
+        "type": "constant",
+        "value": 2
+      }
+    },
+    {
+      "type": "machine",
+      "id": "loadingBays",
+      "name": "Loading bays",
+      "capacity": 4,
+      "processing": {
+        "type": "triangular",
+        "min": 0.0666667,
+        "mode": 0.116667,
+        "max": 0.166667
+      }
+    },
+    {
+      "type": "exit",
+      "id": "loaded",
+      "name": "Loaded"
+    },
+    {
+      "type": "exit",
+      "id": "empty",
+      "name": "Empty trucks"
+    }
+  ],
+  "connections": [
+    {
+      "from": "ships",
+      "to": "getBerth"
+    },
+    {
+      "from": "getBerth",
+      "to": "getTug"
+    },
+    {
+      "from": "getBerth",
+      "to": "diverted",
+      "role": "gaveUp"
+    },
+    {
+      "from": "getTug",
+      "to": "towIn"
+    },
+    {
+      "from": "towIn",
+      "to": "freeTug"
+    },
+    {
+      "from": "freeTug",
+      "to": "atBerth"
+    },
+    {
+      "from": "atBerth",
+      "to": "cranes"
+    },
+    {
+      "from": "atBerth",
+      "to": "fuel"
+    },
+    {
+      "from": "cranes",
+      "to": "unload"
+    },
+    {
+      "from": "unload",
+      "to": "containers"
+    },
+    {
+      "from": "containers",
+      "to": "cranes",
+      "role": "again"
+    },
+    {
+      "from": "containers",
+      "to": "ready"
+    },
+    {
+      "from": "fuel",
+      "to": "fuelBarge",
+      "weight": 40
+    },
+    {
+      "from": "fuel",
+      "to": "ready",
+      "weight": 60
+    },
+    {
+      "from": "fuelBarge",
+      "to": "ready"
+    },
+    {
+      "from": "ready",
+      "to": "getTug2"
+    },
+    {
+      "from": "getTug2",
+      "to": "freeBerth"
+    },
+    {
+      "from": "freeBerth",
+      "to": "towOut"
+    },
+    {
+      "from": "towOut",
+      "to": "departed"
+    },
+    {
+      "from": "trucks",
+      "to": "getContainer"
+    },
+    {
+      "from": "getContainer",
+      "to": "loadingBays"
+    },
+    {
+      "from": "getContainer",
+      "to": "empty",
+      "role": "gaveUp"
+    },
+    {
+      "from": "loadingBays",
+      "to": "loaded"
+    }
+  ],
+  "layout": {
+    "ships": {
+      "x": 80,
+      "y": 200
+    },
+    "getBerth": {
+      "x": 250,
+      "y": 200
+    },
+    "diverted": {
+      "x": 250,
+      "y": 360
+    },
+    "getTug": {
+      "x": 420,
+      "y": 200
+    },
+    "towIn": {
+      "x": 590,
+      "y": 200
+    },
+    "freeTug": {
+      "x": 760,
+      "y": 200
+    },
+    "atBerth": {
+      "x": 930,
+      "y": 200
+    },
+    "cranes": {
+      "x": 1100,
+      "y": 320
+    },
+    "unload": {
+      "x": 1270,
+      "y": 320
+    },
+    "containers": {
+      "x": 1440,
+      "y": 320
+    },
+    "fuel": {
+      "x": 1100,
+      "y": 60
+    },
+    "fuelBarge": {
+      "x": 1360,
+      "y": 60
+    },
+    "ready": {
+      "x": 1610,
+      "y": 200
+    },
+    "getTug2": {
+      "x": 1780,
+      "y": 200
+    },
+    "freeBerth": {
+      "x": 1950,
+      "y": 200
+    },
+    "towOut": {
+      "x": 2120,
+      "y": 200
+    },
+    "departed": {
+      "x": 2290,
+      "y": 200
+    },
+    "berths": {
+      "x": 420,
+      "y": 40
+    },
+    "tugs": {
+      "x": 590,
+      "y": 40
+    },
+    "repairCrew": {
+      "x": 1100,
+      "y": 500
+    },
+    "yard": {
+      "x": 1270,
+      "y": 500
+    },
+    "trucks": {
+      "x": 760,
+      "y": 640
+    },
+    "getContainer": {
+      "x": 1270,
+      "y": 640
+    },
+    "empty": {
+      "x": 1270,
+      "y": 800
+    },
+    "loadingBays": {
+      "x": 1440,
+      "y": 640
+    },
+    "loaded": {
+      "x": 1610,
+      "y": 640
+    }
+  }
+}

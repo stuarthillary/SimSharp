@@ -22,12 +22,19 @@ namespace SimSharp.Models {
     public ResultStatistic TimeInSystem { get; internal set; }
     /// <summary>The number of entities that have reached an exit.</summary>
     public long Completed { get; internal set; }
-    /// <summary>The number of entities that had to wait for too long.</summary>
+    /// <summary>
+    /// How often an entity, or a part of one, had to wait for too long or did not find enough space. Some of them may have continued on another way.
+    /// </summary>
     public long GaveUp { get; internal set; }
     public IReadOnlyList<MachineResults> Machines { get; internal set; }
     public IReadOnlyList<ResourceResults> Resources { get; internal set; }
+    public IReadOnlyList<StorageResults> Storages { get; internal set; }
     /// <summary>The nodes at which entities wait for a resource.</summary>
-    public IReadOnlyList<SeizeResults> Seizes { get; internal set; }
+    public IReadOnlyList<ObtainResults> Seizes { get; internal set; }
+    /// <summary>The nodes at which entities wait for space in a storage.</summary>
+    public IReadOnlyList<ObtainResults> Puts { get; internal set; }
+    /// <summary>The nodes at which entities wait for items.</summary>
+    public IReadOnlyList<ObtainResults> Takes { get; internal set; }
     public IReadOnlyList<ExitResults> Exits { get; internal set; }
   }
 
@@ -66,6 +73,16 @@ namespace SimSharp.Models {
     public ResultStatistic WaitingTime { get; internal set; }
     /// <summary>The time from a breakdown until the end of its repair.</summary>
     public ResultStatistic OutageTime { get; internal set; }
+    /// <summary>The number of entities that were processed together, or null if the machine does not process batches.</summary>
+    public ResultStatistic BatchSize { get; internal set; }
+  }
+
+  public sealed class StorageResults {
+    public string Id { get; internal set; }
+    /// <summary>The number of items.</summary>
+    public ResultStatistic Level { get; internal set; }
+    /// <summary>The time from adding an item until it is taken, the oldest ones are taken first.</summary>
+    public ResultStatistic StorageTime { get; internal set; }
   }
 
   public sealed class ResourceResults {
@@ -78,16 +95,17 @@ namespace SimSharp.Models {
     public ResultStatistic WaitingTime { get; internal set; }
   }
 
-  public sealed class SeizeResults {
+  /// <summary>Describes how entities wait for a resource, for space, or for items.</summary>
+  public sealed class ObtainResults {
     /// <summary>The id of the node.</summary>
     public string Id { get; internal set; }
-    /// <summary>The number of entities that have obtained the resource.</summary>
+    /// <summary>The number of entities that have obtained what they wanted.</summary>
     public long Obtained { get; internal set; }
-    /// <summary>The number of entities that had to wait for too long.</summary>
+    /// <summary>The number of entities that had to wait for too long, or that did not find enough space.</summary>
     public long GaveUp { get; internal set; }
     /// <summary>The number of entities that wait.</summary>
     public ResultStatistic Queue { get; internal set; }
-    /// <summary>The time until an entity obtains the resource. This does not include those that gave up.</summary>
+    /// <summary>The time until an entity obtains everything. This does not include those that gave up.</summary>
     public ResultStatistic WaitingTime { get; internal set; }
   }
 

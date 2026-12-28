@@ -12,10 +12,19 @@ export const TYPES = {
     label: 'Release', hint: 'Entities return a resource that they have seized',
     create: model => model.resources.length === 1 ? { resource: model.resources[0].id } : {}
   },
+  put: { label: 'Put', hint: 'Entities add items to a storage', create: model => ({ ...useSingle(model.storages), count: 1, whenFull: 'wait' }) },
+  take: { label: 'Take', hint: 'Entities wait for items from a storage', create: model => ({ ...useSingle(model.storages), count: 1 }) },
   branch: { label: 'Branch', hint: 'Chooses one of several ways', create: () => ({ routing: 'weighted' }) },
+  repeat: { label: 'Repeat', hint: 'Sends entities back a certain number of times', create: () => ({ times: 2 }) },
+  split: { label: 'Split', hint: 'Splits entities into parts that move at the same time', create: () => ({}) },
+  join: { label: 'Join', hint: 'Entities continue when all of their parts are here', create: () => ({}) },
   exit: { label: 'Exit', hint: 'Entities leave', create: () => ({}) },
-  resource: { label: 'Resource', hint: 'Repairs machines or is seized by entities, e.g., technicians', create: () => ({ capacity: 1 }) }
+  resource: { label: 'Resource', hint: 'Repairs machines or is seized by entities, e.g., technicians', create: () => ({ capacity: 1 }) },
+  storage: { label: 'Storage', hint: 'Contains items that entities put in and take out', create: () => ({ capacity: 10, initial: 0 }) }
 };
+// the lists of the model that do not contain nodes
+const LISTS = { resource: 'resources', storage: 'storages' };
+function useSingle(storages) { return storages.length === 1 ? { storage: storages[0].id } : {}; }
 
 const round = x => Number(x.toPrecision(3));
 export const DURATIONS = {
@@ -43,7 +52,7 @@ export const createBreakdown = repairedBy => ({
 export function createModel() {
   return {
     version: 1, name: 'New model', timeUnit: 'minutes', run: { seed: 1, duration: 1000, warmUp: 0 },
-    resources: [], nodes: [], connections: [], layout: {}
+    resources: [], storages: [], nodes: [], connections: [], layout: {}
   };
 }
 
@@ -63,8 +72,9 @@ export class ModelDocument {
   get text() { return JSON.stringify(this.model, null, 2); }
   get isChanged() { return this.text !== this.saved; }
 
-  find(id) { return this.model.nodes.find(x => x.id === id) ?? this.model.resources.find(x => x.id === id); }
-  typeOf(item) { return item.type ?? 'resource'; }
+  get items() { return [...this.model.nodes, ...this.model.resources, ...this.model.storages]; }
+  find(id) { return this.items.find(x => x.id === id); }
+  typeOf(item) { return item.type ?? (this.model.storages.includes(item) ? 'storage' : 'resource'); }
   nameOf(id) { return this.find(id)?.name || id; }
 
   // A file may contain errors that cannot be displayed. Returns whether there were any.
@@ -73,13 +83,13 @@ export class ModelDocument {
     model.run ??= createModel().run;
     model.layout ??= {};
     let corrected = false;
-    for (const list of ['resources', 'nodes', 'connections']) {
+    for (const list of ['resources', 'storages', 'nodes', 'connections']) {
       const items = (model[list] ?? []).filter(x => x);
-      corrected ||= items.length !== model[list]?.length;
+      corrected ||= items.length !== (model[list]?.length ?? (list === 'storages' ? 0 : -1)); // there were no storages in older files
       model[list] = items;
     }
     const ids = new Set();
-    for (const x of [...model.nodes, ...model.resources]) {
+    for (const x of this.items) {
       if (!x.id?.trim() || ids.has(x.id)) {
         x.id = this.createId(this.typeOf(x));
         corrected = true;
@@ -95,6 +105,7 @@ export class ModelDocument {
     const place = (items, y) => items.forEach((x, i) => { model.layout[x.id] ??= { x: 80 + 160 * i, y }; });
     place(model.nodes, 120);
     place(model.resources, 300);
+    place(model.storages, 420);
     return corrected;
   }
 
@@ -121,7 +132,7 @@ export class ModelDocument {
   }
 
   createId(type) {
-    const ids = new Set([...this.model.nodes, ...this.model.resources].map(x => x.id));
+    const ids = new Set(this.items.map(x => x.id));
     let i = 1;
     while (ids.has(type + i)) i++;
     return type + i;
@@ -129,12 +140,12 @@ export class ModelDocument {
 
   add(type, { x, y }) {
     const id = this.createId(type);
-    const names = new Set([...this.model.nodes, ...this.model.resources].map(e => e.name));
+    const names = new Set(this.items.map(x => x.name));
     let i = 1;
     while (names.has(TYPES[type].label + ' ' + i)) i++;
     const name = TYPES[type].label + ' ' + i;
     this.edit(model => {
-      if (type === 'resource') model.resources.push({ id, name, ...TYPES[type].create(model) });
+      if (LISTS[type]) model[LISTS[type]].push({ id, name, ...TYPES[type].create(model) });
       else model.nodes.push({ type, id, name, ...TYPES[type].create(model) });
       this.move(id, { x, y });
     });
@@ -148,10 +159,12 @@ export class ModelDocument {
     this.edit(model => {
       model.nodes = model.nodes.filter(x => x.id !== id);
       model.resources = model.resources.filter(x => x.id !== id);
+      model.storages = model.storages.filter(x => x.id !== id);
       model.connections = model.connections.filter(x => x.from !== id && x.to !== id);
       for (const x of model.nodes) {
         if (x.breakdown?.repairedBy === id) delete x.breakdown.repairedBy;
         if (x.resource === id) delete x.resource;
+        if (x.storage === id) delete x.storage;
       }
       delete model.layout[id];
     });
@@ -163,10 +176,32 @@ export class ModelDocument {
     const from = this.find(fromId), to = this.find(toId);
     if (!from || !to || from === to) return false;
     if (this.typeOf(from) === 'resource') return ['machine', 'seize', 'release'].includes(to.type);
+    if (this.typeOf(from) === 'storage') return ['put', 'take'].includes(to.type);
+    if (this.typeOf(to) === 'storage') return ['put', 'take'].includes(from.type);
     return from.type !== 'exit' && this.typeOf(to) !== 'resource' && to.type !== 'source';
   }
 
-  // Connects two nodes, or assigns a resource to a node
+  // When entities can follow a connection from this node, or null if there can be any number of connections. The usual one is ''.
+  getRoles(node) {
+    if (node.type === 'branch' || node.type === 'split') return null;
+    if (node.type === 'repeat') return ['', 'again'];
+    return node.patience || node.whenFull === 'giveUp' ? ['', 'gaveUp'] : [''];
+  }
+
+  // Whether there is a way between two nodes
+  canReach(fromId, toId) {
+    const visited = new Set(), open = [fromId];
+    while (open.length > 0) {
+      const id = open.pop();
+      if (id === toId) return true;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      open.push(...this.model.connections.filter(x => x.from === id).map(x => x.to));
+    }
+    return false;
+  }
+
+  // Connects two nodes, or assigns a resource or storage to a node
   connect(fromId, toId) {
     if (!this.canConnect(fromId, toId)) return;
     const from = this.find(fromId), to = this.find(toId);
@@ -176,10 +211,29 @@ export class ModelDocument {
         else if (to.breakdown) to.breakdown.repairedBy = fromId; else to.breakdown = createBreakdown(fromId);
         return;
       }
+      if (this.typeOf(from) === 'storage') { to.storage = fromId; return; }
+      if (this.typeOf(to) === 'storage') { from.storage = toId; return; }
       if (model.connections.some(x => x.from === fromId && x.to === toId)) return;
-      // only a branch has several ways
-      if (from.type !== 'branch') model.connections = model.connections.filter(x => x.from !== fromId);
-      model.connections.push({ from: fromId, to: toId, ...(from.routing === 'weighted' && { weight: 1 }) });
+      const roles = this.getRoles(from);
+      let role = '';
+      if (roles) {
+        const isUsed = x => model.connections.some(c => c.from === fromId && (c.role ?? '') === x);
+        // the way back leads to a node from which entities come
+        const preferred = from.type === 'repeat' && this.canReach(toId, fromId) ? 'again' : '';
+        role = !isUsed(preferred) ? preferred : roles.find(x => !isUsed(x)) ?? (from.type === 'repeat' ? preferred : roles.at(-1));
+        model.connections = model.connections.filter(x => x.from !== fromId || (x.role ?? '') !== role);
+      }
+      model.connections.push({ from: fromId, to: toId, ...(from.routing === 'weighted' && { weight: 1 }), ...(role && { role }) });
+    });
+  }
+
+  // If there already is another connection with this role, they are exchanged
+  setRole(connection, role) {
+    const set = (x, value) => { if (value) x.role = value; else delete x.role; };
+    this.edit(model => {
+      const other = model.connections.find(x => x !== connection && x.from === connection.from && (x.role ?? '') === role);
+      if (other) set(other, connection.role);
+      set(connection, role);
     });
   }
 

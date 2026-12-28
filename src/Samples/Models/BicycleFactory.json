@@ -1,0 +1,318 @@
+{
+  "version": 1,
+  "name": "Bicycle factory",
+  "description": "Frames are painted, dried in batches and assembled with two wheels, which are produced separately. While a bicycle is inspected, its documents are prepared.",
+  "timeUnit": "minutes",
+  "run": {
+    "seed": 42,
+    "duration": 144000,
+    "warmUp": 0
+  },
+  "resources": [
+    {
+      "id": "mechanic",
+      "name": "Mechanic",
+      "capacity": 1
+    }
+  ],
+  "storages": [
+    {
+      "id": "wheels",
+      "name": "Wheels",
+      "capacity": 30,
+      "initial": 0
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "frames",
+      "name": "Frames",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 12
+      },
+      "entityName": "Bicycle",
+      "priority": 1
+    },
+    {
+      "type": "machine",
+      "id": "painter",
+      "name": "Painter",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 5,
+        "mode": 8.5,
+        "max": 12
+      }
+    },
+    {
+      "type": "machine",
+      "id": "oven",
+      "name": "Drying oven",
+      "capacity": 1,
+      "processing": {
+        "type": "constant",
+        "value": 45
+      },
+      "batchSize": 6,
+      "maxBatchWait": 60
+    },
+    {
+      "type": "seize",
+      "id": "getMechanic",
+      "name": "Get mechanic",
+      "resource": "mechanic",
+      "interruptsOthers": false,
+      "whenInterrupted": "resume"
+    },
+    {
+      "type": "take",
+      "id": "getWheels",
+      "name": "Get wheels",
+      "storage": "wheels",
+      "count": 2
+    },
+    {
+      "type": "delay",
+      "id": "assembly",
+      "name": "Assembly",
+      "duration": {
+        "type": "triangular",
+        "min": 6,
+        "mode": 9.5,
+        "max": 13
+      }
+    },
+    {
+      "type": "release",
+      "id": "assembled",
+      "name": "Assembled",
+      "resource": "mechanic"
+    },
+    {
+      "type": "split",
+      "id": "split",
+      "name": "At the same time"
+    },
+    {
+      "type": "machine",
+      "id": "inspector",
+      "name": "Inspector",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 4,
+        "mode": 7,
+        "max": 10
+      }
+    },
+    {
+      "type": "machine",
+      "id": "clerk",
+      "name": "Clerk",
+      "capacity": 1,
+      "processing": {
+        "type": "exponential",
+        "mean": 5
+      }
+    },
+    {
+      "type": "join",
+      "id": "join",
+      "name": "Both done"
+    },
+    {
+      "type": "exit",
+      "id": "bicycles",
+      "name": "Bicycles"
+    },
+    {
+      "type": "source",
+      "id": "wheelArrivals",
+      "name": "Wheel orders",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 5.5
+      },
+      "entityName": "Wheel",
+      "priority": 1
+    },
+    {
+      "type": "machine",
+      "id": "wheelMaker",
+      "name": "Wheel maker",
+      "capacity": 1,
+      "processing": {
+        "type": "triangular",
+        "min": 3,
+        "mode": 4.5,
+        "max": 6
+      }
+    },
+    {
+      "type": "put",
+      "id": "store",
+      "name": "Store wheel",
+      "storage": "wheels",
+      "count": 1,
+      "whenFull": "giveUp"
+    },
+    {
+      "type": "exit",
+      "id": "stored",
+      "name": "Stored"
+    },
+    {
+      "type": "exit",
+      "id": "sold",
+      "name": "Sold separately"
+    }
+  ],
+  "connections": [
+    {
+      "from": "frames",
+      "to": "painter"
+    },
+    {
+      "from": "painter",
+      "to": "oven"
+    },
+    {
+      "from": "oven",
+      "to": "getMechanic"
+    },
+    {
+      "from": "getMechanic",
+      "to": "getWheels"
+    },
+    {
+      "from": "getWheels",
+      "to": "assembly"
+    },
+    {
+      "from": "assembly",
+      "to": "assembled"
+    },
+    {
+      "from": "assembled",
+      "to": "split"
+    },
+    {
+      "from": "split",
+      "to": "inspector"
+    },
+    {
+      "from": "split",
+      "to": "clerk"
+    },
+    {
+      "from": "inspector",
+      "to": "join"
+    },
+    {
+      "from": "clerk",
+      "to": "join"
+    },
+    {
+      "from": "join",
+      "to": "bicycles"
+    },
+    {
+      "from": "wheelArrivals",
+      "to": "wheelMaker"
+    },
+    {
+      "from": "wheelMaker",
+      "to": "store"
+    },
+    {
+      "from": "store",
+      "to": "stored"
+    },
+    {
+      "from": "store",
+      "to": "sold",
+      "role": "gaveUp"
+    }
+  ],
+  "layout": {
+    "frames": {
+      "x": 80,
+      "y": 120
+    },
+    "painter": {
+      "x": 250,
+      "y": 120
+    },
+    "oven": {
+      "x": 420,
+      "y": 120
+    },
+    "getMechanic": {
+      "x": 590,
+      "y": 120
+    },
+    "getWheels": {
+      "x": 760,
+      "y": 120
+    },
+    "assembly": {
+      "x": 930,
+      "y": 120
+    },
+    "assembled": {
+      "x": 1100,
+      "y": 120
+    },
+    "split": {
+      "x": 1270,
+      "y": 120
+    },
+    "inspector": {
+      "x": 1440,
+      "y": 40
+    },
+    "clerk": {
+      "x": 1440,
+      "y": 220
+    },
+    "join": {
+      "x": 1610,
+      "y": 120
+    },
+    "bicycles": {
+      "x": 1780,
+      "y": 120
+    },
+    "mechanic": {
+      "x": 930,
+      "y": 280
+    },
+    "wheels": {
+      "x": 760,
+      "y": 360
+    },
+    "wheelArrivals": {
+      "x": 250,
+      "y": 360
+    },
+    "wheelMaker": {
+      "x": 420,
+      "y": 360
+    },
+    "store": {
+      "x": 590,
+      "y": 360
+    },
+    "stored": {
+      "x": 590,
+      "y": 520
+    },
+    "sold": {
+      "x": 420,
+      "y": 520
+    }
+  }
+}

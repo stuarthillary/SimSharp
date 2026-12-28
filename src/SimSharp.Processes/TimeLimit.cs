@@ -22,7 +22,7 @@ namespace SimSharp.Processes {
   }
 
   /// <summary>
-  /// Entities that do not complete a step in time stop with it and leave the flow.
+  /// Entities that do not complete a step in time stop with it and leave the flow, unless they can continue without it.
   /// </summary>
   /// <remarks>
   /// Resources that were attached in the step are released. If the step is completed just when the
@@ -34,9 +34,14 @@ namespace SimSharp.Processes {
     private readonly Step<T> step;
     private readonly Step<T> otherwise;
 
+    /// <summary>
+    /// Whether entities that give up continue with the next step instead of leaving the flow.
+    /// </summary>
+    public bool ContinuesAfterwards { get; set; }
+
     /// <param name="limit">The time after which an entity gives up.</param>
     /// <param name="step">The step that has to be completed in time.</param>
-    /// <param name="otherwise">What an entity does before it leaves, or null.</param>
+    /// <param name="otherwise">What an entity does after it has given up, or null.</param>
     public TimeLimit(TimeSpan limit, Step<T> step, Step<T> otherwise = null) : this(Duration.From<T>(limit), step, otherwise) { }
     /// <inheritdoc cref="TimeLimit{T}(TimeSpan, Step{T}, Step{T})"/>
     public TimeLimit(IDistribution<TimeSpan> limit, Step<T> step, Step<T> otherwise = null) : this(Duration.From<T>(limit), step, otherwise) { }
@@ -74,7 +79,7 @@ namespace SimSharp.Processes {
         foreach (var @event in otherwise.Execute(entity, context)) yield return @event;
         if (context.IsInterrupted) yield break;
       }
-      context.Leave();
+      if (!ContinuesAfterwards) context.Leave();
     }
   }
 }

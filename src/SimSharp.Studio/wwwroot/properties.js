@@ -26,8 +26,8 @@ export function showProperties(root, doc, selection, select, isRunning) {
     value: item[property] ?? '',
     onchange: e => doc.edit(() => { if (e.target.value.trim()) item[property] = e.target.value.trim(); else delete item[property]; })
   }));
-  const number = (label, item, property, { min = 0, integer = false, optional = false, fallback = '', parent } = {}) => field(label, create('input', {
-    type: 'number', step: integer ? 1 : 'any', min, value: item[property] ?? fallback, placeholder: optional ? 'no limit' : '',
+  const number = (label, item, property, { min = 0, integer = false, optional = false, placeholder = 'no limit', fallback = '', parent } = {}) => field(label, create('input', {
+    type: 'number', step: integer ? 1 : 'any', min, value: item[property] ?? fallback, placeholder: optional ? placeholder : '',
     onchange: e => {
       const value = e.target.valueAsNumber;
       const isValid = Number.isFinite(value) && value >= min && (!integer || Number.isInteger(value) && Math.abs(value) < 2 ** 31);
@@ -53,18 +53,34 @@ export function showProperties(root, doc, selection, select, isRunning) {
     }, group);
     if (current) for (const [name, title] of Object.entries(DURATIONS[current.type].fields)) number(title, current, name, { parent: group });
   };
-  const check = (label, isChecked, set, parent) => field(label, create('input', {
-    type: 'checkbox', checked: isChecked, onchange: e => { doc.edit(() => set(e.target.checked)); rebuild(); }
-  }), parent).parentElement.classList.add('check');
-  const resource = item => {
-    choice('Resource', { ...(!item.resource && { '': 'Choose…' }), ...Object.fromEntries(model.resources.map(x => [x.id, x.name || x.id])) },
-      item.resource ?? '', id => doc.edit(() => { if (id) item.resource = id; else delete item.resource; })).disabled = isRunning;
+  const check = (label, isChecked, set, parent) => {
+    const input = field(label, create('input', { type: 'checkbox', checked: isChecked, onchange: e => { doc.edit(() => set(e.target.checked)); rebuild(); } }), parent);
+    input.parentElement.classList.add('check');
+    return input;
+  };
+  const hint = textContent => root.append(create('p', { className: 'muted', textContent }));
+  const reference = (label, item, property, items) => {
+    choice(label, { ...(!item[property] && { '': 'Choose…' }), ...Object.fromEntries(items.map(x => [x.id, x.name || x.id])) },
+      item[property] ?? '', id => doc.edit(() => { if (id) item[property] = id; else delete item[property]; })).disabled = isRunning;
+  };
+  const resource = item => reference('Resource', item, 'resource', model.resources);
+  const storage = item => {
+    reference('Storage', item, 'storage', model.storages);
+    number('Items per entity', item, 'count', { min: 1, integer: true });
+  };
+  // Those that give up leave, unless there is a way for them
+  const otherWay = item => {
+    const way = model.connections.find(x => x.from === item.id && x.role === 'gaveUp');
+    hint(way ? 'Those that give up continue at ' + doc.nameOf(way.to) + '.' : 'Those that give up leave the model. Draw a second connection if they should go somewhere else.');
   };
   const patience = item => {
-    check('Leaves after waiting too long', item.patience != null, isChecked => {
+    check('Gives up after waiting too long', item.patience != null, isChecked => {
       if (isChecked) item.patience = createDuration('constant', 10); else delete item.patience;
     });
-    if (item.patience) duration('Patience', item, 'patience');
+    if (item.patience) {
+      duration('Patience', item, 'patience');
+      otherWay(item);
+    }
   };
   const whenInterrupted = item => choice('Interrupted work', { resume: 'Continues afterwards', restart: 'Starts again' }, item.whenInterrupted,
     value => doc.edit(() => { item.whenInterrupted = value; }));
@@ -85,7 +101,14 @@ export function showProperties(root, doc, selection, select, isRunning) {
       case 'machine': {
         number('Capacity', item, 'capacity', { min: 1, integer: true });
         duration('Processing time', item, 'processing');
-        patience(item);
+        check('Processes batches', item.batchSize != null, isChecked => {
+          delete item.maxBatchWait;
+          if (isChecked) { item.batchSize = 2; delete item.patience; } else delete item.batchSize;
+        }).disabled = isRunning;
+        if (item.batchSize != null) {
+          number('Entities per batch', item, 'batchSize', { min: 1, integer: true });
+          number(`Max. wait for further ones (${model.timeUnit})`, item, 'maxBatchWait', { optional: true });
+        } else patience(item);
         check('Breaks down', item.breakdown != null, isChecked => { if (isChecked) item.breakdown = createBreakdown(); else delete item.breakdown; });
         if (item.breakdown) {
           duration('Time to failure', item.breakdown, 'timeToFailure');
@@ -105,18 +128,43 @@ export function showProperties(root, doc, selection, select, isRunning) {
         whenInterrupted(item);
         break;
       case 'release': resource(item); break;
+      case 'put':
+        storage(item);
+        choice('If there is not enough space', { wait: 'Waits', giveUp: 'Gives up immediately' }, item.whenFull, value => doc.edit(() => { item.whenFull = value; }));
+        if (item.whenFull === 'giveUp') otherWay(item);
+        break;
+      case 'take':
+        storage(item);
+        patience(item);
+        break;
+      case 'repeat':
+        number('Number of times', item, 'times', { min: 1, integer: true });
+        number('Maximum, if it is random', item, 'maxTimes', { min: 1, integer: true, optional: true, placeholder: 'not random' });
+        hint('Put this after the steps that are repeated. One connection leads back to the first of them, the other one is for those that are done.');
+        break;
+      case 'split': hint('Each connection is for one part. All of them have to end at the same join, where the entity continues.'); break;
+      case 'join': hint('Entities continue from here as soon as all of their parts have arrived. Parts release the resources that they still hold.'); break;
       case 'branch':
         choice('Way', { weighted: 'Random', roundRobin: 'In turns', leastBusy: 'Least busy' }, item.routing, value => doc.setRouting(item, value));
         if (item.routing === 'weighted')
           for (const x of model.connections.filter(x => x.from === item.id)) number('Weight to ' + doc.nameOf(x.to), x, 'weight', { fallback: 1 });
         break;
-      case 'resource': number('Capacity', item, 'capacity', { min: 1, integer: true });
+      case 'resource': number('Capacity', item, 'capacity', { min: 1, integer: true }); break;
+      case 'storage':
+        number('Capacity', item, 'capacity', { min: 1, integer: true, optional: true });
+        number('Items at the beginning', item, 'initial', { integer: true }).disabled = isRunning;
     }
     button('Delete ' + TYPES[type].label.toLowerCase(), () => { select(null); doc.remove(item.id); });
   } else if (connection) {
     heading('Connection');
     root.append(create('p', { textContent: doc.nameOf(connection.from) + ' → ' + doc.nameOf(connection.to) }));
-    if (doc.find(connection.from).routing === 'weighted') number('Weight', connection, 'weight', { fallback: 1 });
+    const from = doc.find(connection.from);
+    if (from.routing === 'weighted') number('Weight', connection, 'weight', { fallback: 1 });
+    const roles = doc.getRoles(from);
+    if (roles?.length > 1 || connection.role) {
+      const names = from.type === 'repeat' ? { '': 'When they are done', again: 'Until they are done' } : { '': 'Usually', gaveUp: 'If they give up' };
+      choice('Entities follow it', names, connection.role ?? '', role => doc.setRole(connection, role)).disabled = isRunning;
+    }
     button('Delete connection', () => { const index = selection.connection; select(null); doc.removeConnection(index); });
   } else {
     heading('Model');

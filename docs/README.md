@@ -377,7 +377,7 @@ run.Run();
 Console.WriteLine(run.TimeInSystem.Mean); // in the time unit of the model
 ```
 
-The nodes are `source`, `machine`, `delay`, `seize`, `release`, `branch`, and `exit`. Machines may break down, and a repair may require a resource that is shared by several machines:
+The nodes are `source`, `machine`, `delay`, `seize`, `release`, `put`, `take`, `branch`, `repeat`, `split`, `join`, and `exit`. Machines may break down, and a repair may require a resource that is shared by several machines:
 
 ```json
 {
@@ -406,8 +406,34 @@ Entities can also hold a resource while they pass several nodes. They wait for o
 ```
 
 * Entities with a smaller `priority`, which is a setting of their source, are served first. With `interruptsOthers`, they also take the resource from less important entities. Those wait until they have it again. Whether their work then continues or starts again is `whenInterrupted` of the node where they obtained the resource.
-* Machines and `seize` nodes can have a `patience`. Entities that have to wait for longer give up and leave the model. They are not included in `TimeInSystem`.
+* Machines and `seize` nodes can have a `patience`. Entities that have to wait for longer give up. They leave the model and are not included in `TimeInSystem`, unless there is another connection for them, see below.
 * Repairs come before all entities that wait for the same resource. If `interruptsOthers` is set in the `breakdown`, they also take it from an entity. Without this, a machine is never repaired if the entity in it holds the only technician.
+
+A `storage` contains items that entities add at a `put` node and take at a `take` node, e.g., the wheels for a bicycle. The items have no properties, only their number matters. The storage may have a `capacity`, and `initial` items at the beginning:
+
+```json
+"storages": [{ "id": "wheels", "capacity": 30, "initial": 10 }],
+"nodes": [
+  { "type": "put", "id": "store", "storage": "wheels", "count": 1, "whenFull": "giveUp" },
+  { "type": "take", "id": "getWheels", "storage": "wheels", "count": 2 }
+]
+```
+
+* If there is no space, entities wait at a `put` node, or give up immediately with `"whenFull": "giveUp"`. At a `take` node they wait until they have all items. It can have a `patience`, too.
+* A machine with a `batchSize` processes several entities together. They wait until the batch is complete, or for `maxBatchWait` at most since the first one has arrived. Entities of a batch cannot give up.
+* A `repeat` node sends entities back until they have been there for a number of `times`, or for a random number between `times` and `maxTimes`. It belongs after the steps that are repeated.
+* A `split` node divides an entity into parts, one for each connection, that move on at the same time. All of them have to end at the same `join` node, from where the entity continues. It keeps its resources in the meantime, but the parts cannot release them. If a part gives up and has no other way, only this part ends.
+
+Usually, a node has a single connection to the next one. A second one with a `role` tells where entities go in a special case: `again` is the way back from a `repeat` node, and `gaveUp` is for those that give up at a machine, `seize`, `take`, or `put` node:
+
+```json
+"connections": [
+  { "from": "store", "to": "stored" },
+  { "from": "store", "to": "sold", "role": "gaveUp" }
+]
+```
+
+Entities do not have to reach an exit if they use a storage on their way. In this way, vehicles or a supplier can circulate forever.
 
 The positions of the elements are saved in `layout` and do not affect the simulation. A model may be incomplete while it is edited: `ModelValidator.Validate` returns all problems with the id of the element, and `ModelRun.Create` throws a `ModelValidationException` if there are any.
 
@@ -419,6 +445,10 @@ These are complete models, most of them describe the same system as one of the s
 * [SimpleShop](../src/Samples/Models/SimpleShop.json): machines that are blocked until the next step is available
 * [RepairShop](../src/Samples/Models/RepairShop.json): two resources at the same time, and urgent repairs that interrupt others. In contrast to the sample, urgent devices also obtain a bench first
 * [MachineShop](../src/Samples/Models/MachineShop.json): repairs that interrupt the other jobs of the repairman
+* [BicycleFactory](../src/Samples/Models/BicycleFactory.json): batches, a storage, and two steps at the same time
+* [ForkliftTransport](../src/Samples/Models/ForkliftTransport.json): two storages and vehicles that circulate. Driving is a delay, their positions are not displayed
+* [SemiconductorLine](../src/Samples/Models/SemiconductorLine.json): four rounds through the same machines, and batches that are interrupted by breakdowns
+* [ContainerPort](../src/Samples/Models/ContainerPort.json): a storage, a random number of rounds, and steps at the same time. In contrast to the sample, each crane can work at any berth
 
 There is always enough material in the shops. It is created faster than it is processed, so the queue in front of the first step grows all the time and `WIP` and `TimeInSystem` are not meaningful.
 
@@ -432,7 +462,8 @@ dotnet run --project src/SimSharp.Studio -- --model Workshop.json
 
 Then open http://localhost:5180, or choose another port with `--port`. Without `--model`, an example is displayed.
 
-* Drag elements from the list on the left onto the canvas. To connect them, drag from the circle of an element to the next one. Drag from a resource to a machine that it should repair, or to a *Seize* or *Release* element that should use it.
+* Drag elements from the list on the left onto the canvas. To connect them, drag from the circle of an element to the next one. Drag from a resource to a machine that it should repair, or to a *Seize* or *Release* element that should use it. In the same way, connect a storage with *Put* and *Take* elements.
+* Draw a second connection from a *Repeat* element, or from an element where entities can give up. Select a connection to change when entities follow it.
 * The settings of the selected element or connection are on the right. If nothing is selected, these are the settings of the model and the run. `Delete` removes the selection, `Ctrl+Z` undoes a change.
 * Drag the background to move the view and use the mouse wheel to zoom.
 * Everything that prevents a simulation is listed on the right and marked on the canvas. Incomplete models can be saved as well.
@@ -442,14 +473,15 @@ Then open http://localhost:5180, or choose another port with `--port`. Without `
 
 *Fast-forward* runs the model as fast as possible, either from the beginning or from the current time. Only the results are updated in the meantime, the drawing follows when the run is paused or finished.
 
-The results are displayed below the drawing and updated while the model plays: how many entities were completed or gave up and how long they took, how much machines and resources are used, and how long entities wait for them. They start after the warm-up. Click on a name to select the element.
+The results are displayed below the drawing and updated while the model plays: how many entities were completed or gave up and how long they took, how much machines, resources and storages are used, and how long entities wait for them. They start after the warm-up. Click on a name to select the element.
 
 The settings can also be changed while the model plays or is paused, e.g., to see what a second technician would do. The run continues with them immediately, and *Restart* uses them from the beginning. The results of a run include the time before a change, so restart it to compare settings:
 
 * What has already begun keeps its duration, e.g., an entity that is processed. The time until the next arrival or breakdown starts again if its distribution is changed.
-* If a capacity is reduced, nobody is interrupted. For some time, there may be more in use than available.
+* If a capacity is reduced, nobody is interrupted and no items are removed. For some time, there may be more in use than available.
+* If the size of the batches is changed, entities that already wait for further ones still form a batch of the previous size.
 * If a setting is not valid, the run continues with the previous ones until it is corrected.
-* Elements and connections, the resource of a *Seize* or *Release* element, the time unit, the warm-up and the seed can only be changed after going *Back to editing*. Changes that were made during the run remain, and can be undone there.
+* Elements and connections, the resource or storage that an element uses, whether a machine processes batches, the time unit, the warm-up and the seed can only be changed after going *Back to editing*. Changes that were made during the run remain, and can be undone there.
 
 To play a model in another application, use `LiveRun`, which simulates in slices and returns the states that have changed. The results do not depend on how a run is divided:
 

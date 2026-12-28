@@ -14,19 +14,21 @@ using SimSharp.Processes;
 
 namespace SimSharp.Models {
   /// <summary>
-  /// The state of a node or resource since a certain time.
+  /// The state of a node, resource or storage since a certain time.
   /// </summary>
   public sealed class LiveState {
-    /// <summary>The id of the node or resource.</summary>
+    /// <summary>The id of the node, resource or storage.</summary>
     public string Id { get; internal set; }
     public double Time { get; internal set; }
     /// <summary>The number of entities or repairs that wait.</summary>
     public int Waiting { get; internal set; }
-    /// <summary>The number of entities that are processed or delayed, or of repairs that use the resource.</summary>
+    /// <summary>
+    /// The number of entities that are processed, delayed, or split up. For a resource, this is the number of units in use, and for a storage that of the items.
+    /// </summary>
     public int Active { get; internal set; }
     /// <summary>The number of units of a machine that are broken.</summary>
     public int Broken { get; internal set; }
-    /// <summary>The number of entities that had to wait for too long at a machine or resource, and have left the model.</summary>
+    /// <summary>The number of entities that had to wait for too long, or did not find enough space.</summary>
     public int GaveUp { get; internal set; }
     /// <summary>The number of entities that a source has created, or that have reached an exit.</summary>
     public int Total { get; internal set; }
@@ -69,7 +71,9 @@ namespace SimSharp.Models {
     /// <summary>Whether an exception was thrown. The run cannot continue afterwards.</summary>
     public bool HasFailed { get; private set; }
 
-    /// <summary>The state of all nodes and resources at the beginning, except for branches and those that release a resource.</summary>
+    /// <summary>
+    /// The state of all resources, storages and nodes at the beginning, except for nodes that entities pass immediately: release, branch, repeat, and join.
+    /// </summary>
     public IReadOnlyList<LiveState> InitialStates { get; }
 
     /// <param name="model">The model to simulate.</param>
@@ -77,11 +81,12 @@ namespace SimSharp.Models {
     public LiveRun(SimulationModel model) {
       Run = ModelRun.Create(model);
       foreach (var x in model.Resources) ObserveResource(x.Id);
+      foreach (var x in model.Storages) ObserveStorage(x.Id);
       foreach (var x in model.Nodes) {
         if (x is SourceNode) ObserveSource(x.Id);
         else if (x is MachineNode) ObserveMachine(x.Id);
-        else if (x is DelayNode) ObserveDelay(x.Id);
-        else if (x is SeizeNode) ObserveSeize(x.Id);
+        else if (x is DelayNode || x is SplitNode) ObserveDelay(x.Id);
+        else if (x is SeizeNode || x is PutNode || x is TakeNode) ObserveSeize(x.Id);
         else if (x is ExitNode) ObserveExit(x.Id);
       }
       changed.UnionWith(ids);
@@ -183,6 +188,12 @@ namespace SimSharp.Models {
       });
     }
 
+    private void ObserveStorage(string id) {
+      var storage = Run.Storages[id];
+      storage.Changed += (_, change) => { if (change.List == StateList.Items) changed.Add(id); };
+      Observe(id, state => state.Active = storage.Count);
+    }
+
     private void ObserveSource(string id) {
       var total = 0;
       Run.Created += entity => {
@@ -195,15 +206,15 @@ namespace SimSharp.Models {
 
     private void ObserveMachine(string id) {
       var machine = Run.Machines[id];
-      machine.Resource.Changed += (_, __) => changed.Add(id);
+      machine.Changed += () => changed.Add(id);
       var getGaveUp = CountGaveUp(id);
       Observe(id, state => {
-        // without the breakdowns
-        var waiting = machine.Resource.WaitingRequests.Select(x => x.Owner.Subject).OfType<ModelEntity>().ToList();
+        var waiting = machine.Waiting.ToList();
+        var processed = machine.Processed.ToList();
         state.Waiting = waiting.Count;
         state.WaitingItems = GetItems(waiting);
-        state.Active = machine.Working;
-        state.ActiveItems = GetItems(machine.Resource.ActiveRequests.Select(x => x.Owner.Subject).OfType<ModelEntity>());
+        state.Active = processed.Count;
+        state.ActiveItems = GetItems(processed);
         state.Broken = machine.Broken;
         state.GaveUp = getGaveUp();
       });
@@ -217,7 +228,7 @@ namespace SimSharp.Models {
       });
     }
 
-    // Those that have obtained the resource continue immediately
+    // Those that have obtained the resource, space or items continue immediately
     private void ObserveSeize(string id) {
       var entities = GetEntities(id);
       var getGaveUp = CountGaveUp(id);
@@ -230,7 +241,8 @@ namespace SimSharp.Models {
 
     private Func<int> CountGaveUp(string id) {
       var count = 0;
-      Run.GetStep(id).Left += (_, __) => {
+      Run.GaveUp += entity => {
+        if (entity.NodeId != id) return;
         count++;
         changed.Add(id);
       };

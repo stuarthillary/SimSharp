@@ -590,7 +590,8 @@ namespace SimSharp.Tests {
     public void AllModelsOfTheSamplesCanBeSimulated(string file) {
       var run = ModelRun.Create(SimulationModel.Load(Path.Combine(AppContext.BaseDirectory, "Models", file)));
       run.Run();
-      Assert.True(run.TimeInSystem.Count > 0);
+      var results = run.GetResults();
+      Assert.True(results.Completed > 0 || results.Puts.Any(x => x.Obtained > 0)); // forklifts never leave
     }
 
     [Fact]
@@ -733,10 +734,423 @@ namespace SimSharp.Tests {
     }
     #endregion
 
+    #region Storages, loops, batches and parts
+    private static Connection Way(string from, string to, ConnectionRole role) => new Connection { From = from, To = to, Role = role };
+    private static MachineNode Machine(string id, double processing) => new MachineNode { Id = id, Processing = Constant(processing) };
+    private static PutNode Put(string id, int count = 1, FullStorage whenFull = FullStorage.Wait) => new PutNode { Id = id, Storage = "s", Count = count, WhenFull = whenFull };
+    private static TakeNode Take(string id, int count = 1, ModelDuration patience = null) => new TakeNode { Id = id, Storage = "s", Count = count, Patience = patience };
+    private static SimulationModel AddStorage(SimulationModel model, int? capacity = null, int initial = 0) {
+      model.Storages.Add(new ModelStorage { Id = "s", Capacity = capacity, Initial = initial });
+      return model;
+    }
+    // Another source "in2" -> the node -> "out"
+    private static SimulationModel AddSource(SimulationModel model, double interarrival, int count, ModelNode node, double priority = 1) {
+      model.Nodes.Add(new SourceNode { Id = "in" + model.Nodes.Count, Interarrival = Constant(interarrival), MaxCount = count, Priority = priority });
+      model.Connections.Add(Connect(model.Nodes[^1].Id, node.Id));
+      model.Nodes.Add(node);
+      model.Connections.Add(Connect(node.Id, "out"));
+      return model;
+    }
+
+    [Fact]
+    public void EntitiesWaitForItems() {
+      // items are added at 1, 2, ... 6, orders arrive at 2 and 4 and take 3 of them
+      var model = AddSource(AddStorage(CreateLine(1, 6, Put("p"))), 2, 2, Take("t", 3));
+      Assert.Equal(new[] { "3", "6" }, Simulate(model, "t"));
+      var results = GetResults(model);
+      AssertStatistic(1.5, 2, results.Takes[0].WaitingTime);
+      Assert.Equal(2, results.Takes[0].Obtained);
+      Assert.Equal(6, results.Puts[0].Obtained);
+      AssertStatistic(1 / 6.0, 1, results.Storages[0].StorageTime); // only the first one is not taken immediately
+    }
+
+    [Fact]
+    public void LevelIsAsCalculated() {
+      // 2 at the beginning, 3 from 10, 1 from 20, 0 from 40
+      var model = AddSource(AddSource(AddStorage(CreateLine(10, 1, Put("p")), initial: 2), 20, 1, Take("a", 2)), 40, 1, Take("b"));
+      AssertStatistic((2 * 10 + 3 * 10 + 1 * 20) / 100.0, 3, GetResults(model, 100).Storages[0].Level);
+      // the oldest ones are taken first
+      AssertStatistic((20 + 20 + 30) / 3.0, 30, GetResults(model, 100).Storages[0].StorageTime);
+    }
+
+    [Theory]
+    [InlineData(FullStorage.Wait, "1", "2", "11", "21")]
+    [InlineData(FullStorage.GiveUp, "1", "2")]
+    public void StoragesMayBeFull(FullStorage whenFull, params string[] expected) {
+      var model = AddSource(AddStorage(CreateLine(1, 4, Put("p", whenFull: whenFull)), 2), 11, 1, Take("t"));
+      model = AddSource(model, 21, 1, Take("t2"));
+      Assert.Equal(expected, Simulate(model, "p"));
+      Assert.Equal(whenFull == FullStorage.Wait ? 0 : 2, GetResults(model).GaveUp);
+    }
+
+    [Fact]
+    public void ItemsAreAddedTogetherOrNotAtAll() {
+      var model = AddStorage(CreateLine(1, 3, Put("p", 2, FullStorage.GiveUp)), 5);
+      var run = ModelRun.Create(model);
+      run.Run();
+      Assert.Equal(4, run.Storages["s"].Count);
+      Assert.Equal(1, run.GetResults().GaveUp);
+    }
+
+    [Fact]
+    public void ThoseThatGiveUpMayContinue() {
+      // the machine is busy from 1 to 11, the others wait until 5 and 6
+      var machine = Machine("m", 10);
+      machine.Patience = Constant(3);
+      var model = CreateLine(1, 3, machine);
+      model.Nodes.Add(Delay("other", 1));
+      model.Connections.Add(Way("m", "other", ConnectionRole.GaveUp));
+      model.Connections.Add(Connect("other", "out"));
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "other", "out");
+      run.Run();
+      Assert.Equal(new[] { "6:in 2:other", "6:in 2:out", "7:in 3:other", "7:in 3:out", "11:in 1:out" }, log);
+      var results = run.GetResults();
+      Assert.Equal(1, results.Machines[0].Processed);
+      Assert.Equal(2, results.Machines[0].GaveUp);
+      AssertStatistic(0, 0, results.Machines[0].WaitingTime);
+      Assert.Equal(3, results.Completed);
+    }
+
+    [Fact]
+    public void ItemsAreReturnedByThoseThatGiveUp() {
+      // The first one has 2 of 3 items and gives up at 6, so that the second one gets them
+      var model = AddSource(AddStorage(CreateLine(1, 1, Take("t", 3, Constant(5))), 2, 2), 3, 1, Take("t2", 2));
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "t", "t2");
+      run.Run();
+      Assert.Equal(new[] { "6:in3 1:t2" }, log);
+      Assert.Equal(0, run.Storages["s"].Count);
+    }
+
+    [Fact]
+    public void ImportantEntitiesObtainItemsFirst() {
+      var model = AddSource(AddStorage(CreateLine(10, 2, Put("p"))), 1, 1, Take("t"));
+      model = AddSource(model, 2, 1, Take("urgent"), priority: 0);
+      Assert.Equal(new[] { "10" }, Simulate(model, "urgent"));
+      Assert.Equal(new[] { "20" }, Simulate(model, "t"));
+    }
+
+    [Fact]
+    public void CapacityOfAStorageCanBeChanged() {
+      var model = AddStorage(CreateLine(1, 5, Put("p")), 1);
+      Assert.Equal(new[] { "1", "10", "10", "20", "20" }, Simulate(model, "p",
+        (10, () => model.Storages[0].Capacity = 3), (15, () => model.Storages[0].Capacity = 1), (20, () => model.Storages[0].Capacity = null)));
+    }
+
+    private static SimulationModel CreateLoop(int times, int? maxTimes = null) {
+      var model = CreateLine(1, 2, Delay("work", 10), new RepeatNode { Id = "r", Times = times, MaxTimes = maxTimes });
+      model.Connections.Add(Way("r", "work", ConnectionRole.Again));
+      return model;
+    }
+
+    [Theory]
+    [InlineData(1, "11", "12")]
+    [InlineData(3, "31", "32")]
+    public void StepsAreRepeated(int times, params string[] expected) => Assert.Equal(expected, Simulate(CreateLoop(times), "out"));
+
+    [Fact]
+    public void LoopsMayBeNested() {
+      // (work 10, rest 1) x 2 x 3
+      var model = CreateLoop(2);
+      ((SourceNode)model.Nodes[0]).MaxCount = 1;
+      model.Nodes.Add(new RepeatNode { Id = "outer", Times = 3 });
+      model.Nodes.Add(Delay("rest", 1));
+      model.Connections.RemoveAll(x => x.To == "out");
+      model.Connections.AddRange(new[] { Connect("r", "rest"), Connect("rest", "outer"), Way("outer", "work", ConnectionRole.Again), Connect("outer", "out") });
+      Assert.Equal(new[] { (1 + 3 * 21).ToString() }, Simulate(model, "out"));
+    }
+
+    [Fact]
+    public void NumberOfRepetitionsMayBeRandom() {
+      var model = CreateLoop(2, 5);
+      ((SourceNode)model.Nodes[0]).MaxCount = 4000;
+      model.Run.Duration = 5000;
+      var run = ModelRun.Create(model);
+      var counts = new Dictionary<int, int>();
+      var entered = new Dictionary<ModelEntity, int>();
+      run.GetStep("work").Entered += (x, _) => entered[x] = entered.GetValueOrDefault(x) + 1;
+      run.GetStep("out").Exited += (x, _) => counts[entered[x]] = counts.GetValueOrDefault(entered[x]) + 1;
+      run.Run();
+      Assert.Equal(new[] { 2, 3, 4, 5 }, counts.Keys.OrderBy(x => x));
+      Assert.All(counts.Values, x => Assert.InRange(x, 900, 1100));
+    }
+
+    private static MachineNode CreateOven(int size, double? maxWait = null) {
+      var result = Machine("oven", 10);
+      result.BatchSize = size;
+      result.MaxBatchWait = maxWait;
+      return result;
+    }
+
+    [Fact]
+    public void BatchesAreProcessedTogether() {
+      // The batches are complete at 3 and 6, the last entity waits from 7 to 12 and then for the oven until 23
+      var model = CreateLine(1, 7, CreateOven(3, 5));
+      Assert.Equal(new[] { "13", "13", "13", "23", "23", "23", "33" }, Simulate(model, "out"));
+      var oven = GetResults(model, 100).Machines[0];
+      Assert.Equal(7, oven.Processed);
+      AssertStatistic(7 / 3.0, 3, oven.BatchSize);
+      AssertStatistic(0.3, 1, oven.Utilization);
+      var waits = new[] { 2, 1, 0, 9, 8, 7, 16 };
+      AssertStatistic(waits.Average(), 16, oven.WaitingTime);
+      AssertStatistic(waits.Sum() / 100.0, 4, oven.Queue);
+    }
+
+    [Fact]
+    public void IncompleteBatchesWaitWithoutALimit() => Assert.Equal(new[] { "13", "13", "13" }, Simulate(CreateLine(1, 5, CreateOven(3)), "out"));
+
+    [Theory]
+    [InlineData(InterruptedWork.Resume, "13")]
+    [InlineData(InterruptedWork.Restart, "18")]
+    public void BatchesAreInterruptedByBreakdowns(InterruptedWork whenInterrupted, string end) {
+      // processed from 2 to 7 and again from 12
+      var oven = CreateOven(2);
+      oven.Processing = Constant(6);
+      oven.Breakdown = new Breakdown { TimeToFailure = Constant(7), RepairTime = Constant(5), WhenInterrupted = whenInterrupted };
+      Assert.Equal(new[] { end, end }, Simulate(CreateLine(1, 2, oven), "out"));
+    }
+
+    [Fact]
+    public void BatchesAreAsImportantAsTheirMostImportantEntity() {
+      // the oven is busy until 12, the batch with the urgent entity arrives last
+      var oven = CreateOven(2);
+      var model = CreateLine(1, 5, oven);
+      model.Nodes.Add(new SourceNode { Id = "urgent", Interarrival = Constant(5.5), MaxCount = 1, Priority = 0 });
+      model.Connections.Add(Connect("urgent", "oven"));
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "out");
+      run.Run();
+      Assert.Equal(new[] { "12:in 1:out", "12:in 2:out", "22:in 5:out", "22:urgent 1:out", "32:in 3:out", "32:in 4:out" }, log);
+    }
+
+    [Fact]
+    public void ABatchIsCompletedWithThePreviousSize() {
+      // 1 and 2 already wait for a third one, afterwards there are 2 per batch
+      var oven = CreateOven(3);
+      var model = CreateLine(1, 5, oven);
+      oven.Capacity = 5;
+      Assert.Equal(new[] { "13", "13", "13", "15", "15" }, Simulate(model, "out", (2.5, () => oven.BatchSize = 2)));
+    }
+
+    [Fact]
+    public void LiveRunShowsBatches() {
+      var live = new LiveRun(CreateLine(1, 5, CreateOven(3)));
+      var oven = live.AdvanceTo(2.5).Last(x => x.Id == "oven");
+      Assert.Equal((2, 0), (oven.Waiting, oven.Active));
+      oven = live.AdvanceTo(5.5).Last(x => x.Id == "oven");
+      Assert.Equal((2, 3), (oven.Waiting, oven.Active));
+      Assert.Equal(new[] { "in 4", "in 5" }, oven.WaitingItems.Select(x => x.Name));
+      Assert.Equal(new[] { "in 1", "in 2", "in 3" }, oven.ActiveItems.Select(x => x.Name));
+    }
+
+    // "in" -> split -> the nodes of each part -> join -> "after" -> "out"
+    private static SimulationModel CreateSplit(int count, params ModelNode[][] parts) {
+      var model = CreateLine(1, count, new SplitNode { Id = "split" });
+      model.Connections.RemoveAt(1);
+      model.Nodes.AddRange(new ModelNode[] { new JoinNode { Id = "join" }, Delay("after", 1) });
+      foreach (var part in parts) {
+        model.Nodes.AddRange(part);
+        var ids = part.Select(x => x.Id).Prepend("split").Append("join").ToList();
+        model.Connections.AddRange(ids.Zip(ids.Skip(1), (from, to) => Connect(from, to)));
+      }
+      model.Connections.AddRange(new[] { Connect("join", "after"), Connect("after", "out") });
+      return model;
+    }
+
+    [Fact]
+    public void PartsMoveAtTheSameTime() {
+      var model = CreateSplit(2, new ModelNode[] { Machine("a", 5) }, new ModelNode[] { Delay("b", 3), Delay("c", 4) }, new ModelNode[0]);
+      // a: 1 to 6 and 6 to 11, b and c: 1 to 8 and 2 to 9
+      Assert.Equal(new[] { "9", "12" }, Simulate(model, "out"));
+      var results = GetResults(model);
+      Assert.Equal(2, results.Completed);
+      AssertStatistic((8 + 10) / 2.0, 10, results.TimeInSystem);
+      Assert.Equal(2, results.Wip.Max); // parts are not counted
+
+      var live = new LiveRun(model);
+      var states = live.AdvanceTo(3).GroupBy(x => x.Id).ToDictionary(x => x.Key, x => x.Last());
+      Assert.Equal(2, states["split"].Active);
+      Assert.Equal(("in/1.1", "in 1.1"), (states["a"].ActiveItems[0].Id, states["a"].ActiveItems[0].Name));
+      Assert.Equal(new[] { "in 1.2", "in 2.2" }, states["b"].ActiveItems.Select(x => x.Name));
+    }
+
+    [Fact]
+    public void PartsMayBeSplitAgain() {
+      var model = CreateSplit(1, new ModelNode[] { Delay("a", 2) }, new ModelNode[] { new SplitNode { Id = "split2" }, Delay("b", 5), new JoinNode { Id = "join2" }, Delay("c", 3) });
+      model.Nodes.Add(Delay("d", 6));
+      model.Connections.AddRange(new[] { Connect("split2", "d"), Connect("d", "join2") });
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "b", "d", "c", "out");
+      run.Run();
+      Assert.Equal(new[] { "6:in 1.2.1:b", "7:in 1.2.2:d", "10:in 1.2:c", "11:in 1:out" }, log);
+    }
+
+    [Fact]
+    public void ResourcesAreKeptWhileAnEntityIsSplitUp() {
+      var model = AddResources(CreateSplit(2, new ModelNode[] { Delay("a", 5) }, new ModelNode[] { Seize("x", "worker"), Delay("b", 3) }), "dock", "worker");
+      model.Nodes.AddRange(new ModelNode[] { Seize("dock1", "dock"), Release("dock2", "dock") });
+      model.Connections.RemoveAll(x => x.To == "split" || x.To == "out");
+      model.Connections.AddRange(new[] { Connect("in", "dock1"), Connect("dock1", "split"), Connect("after", "dock2"), Connect("dock2", "out") });
+      // the worker is released at the join
+      Assert.Equal(new[] { "7", "13" }, Simulate(model, "out"));
+      AssertStatistic(0.6, 1, GetResults(model, 10).Resources[1].Utilization);
+    }
+
+    [Fact]
+    public void ImpatientPartsEndAlone() {
+      var machine = Machine("a", 10);
+      machine.Patience = Constant(2);
+      var model = CreateSplit(2, new ModelNode[] { machine }, new ModelNode[] { Delay("b", 3) });
+      Assert.Equal(new[] { "6", "12" }, Simulate(model, "out"));
+      Assert.Equal((1, 2), (GetResults(model).GaveUp, GetResults(model).Completed));
+    }
+
+    [Fact]
+    public void BicycleFactoryIsIdenticalToAHandwrittenModel() {
+      TimeSpan Minutes(double x) => TimeSpan.FromMinutes(x);
+      var env = new Simulation(42, Minutes(1)) { ThrowOnUnhandledFailure = true };
+      Resource painter = new Resource(env), oven = new Resource(env), mechanic = new Resource(env), inspector = new Resource(env), clerk = new Resource(env), wheelMaker = new Resource(env);
+      var wheels = new Store<object>(env, 30);
+      var expected = new List<double>();
+      var sizes = new List<double>();
+      var sold = 0;
+      new Flow<Part>()
+        .Attach(painter).Delay(TRI(Minutes(5), Minutes(12))).Detach(painter)
+        .InBatches(6, Minutes(60), batch => batch.Attach(oven).Do(x => sizes.Add(x.Count)).Delay(Minutes(45)).Detach(oven))
+        .Attach(mechanic).Take(wheels, 2, (_, __) => { }).Delay(TRI(Minutes(6), Minutes(13))).Detach(mechanic)
+        .InParallel(new Flow<Part>().Attach(inspector).Delay(TRI(Minutes(4), Minutes(10))), new Flow<Part>().Attach(clerk).Delay(EXP(Minutes(5))))
+        .Do(_ => expected.Add(env.NowD))
+        .Create(env, EXP(Minutes(12)), () => new Part());
+      new Flow<object>()
+        .Attach(wheelMaker).Delay(TRI(Minutes(3), Minutes(6))).Detach(wheelMaker)
+        .Queue(wheels, whenFull: x => x.Do(_ => sold++))
+        .Create(env, EXP(Minutes(5.5)), () => new object());
+      env.Run(Minutes(144000));
+
+      var run = ModelRun.Create(SimulationModel.Load(Path.Combine(AppContext.BaseDirectory, "Models", "BicycleFactory.json")));
+      var actual = new List<double>();
+      run.GetStep("bicycles").Exited += (_, __) => actual.Add(run.Environment.NowD);
+      run.Run();
+      Assert.True(expected.Count > 10000);
+      Assert.Equal(expected, actual);
+      var results = run.GetResults();
+      Assert.Equal(sold, results.Puts[0].GaveUp);
+      AssertStatistic(sizes.Average(), 6, results.Machines.Single(x => x.Id == "oven").BatchSize);
+    }
+
+    [Fact]
+    public void VehiclesMayCirculateForever() {
+      // two vehicles need 10 for a round trip
+      var model = AddStorage(CreateLine(1, 2, Take("t"), Delay("drive", 10)), initial: 100);
+      model.Nodes.RemoveAt(3);
+      model.Connections[^1].To = "t";
+      Assert.Empty(ModelValidator.Validate(model));
+      var results = GetResults(model, 100);
+      Assert.Equal(20, results.Takes[0].Obtained);
+      Assert.Equal(0, results.Completed);
+      Assert.Contains("There is no way to an exit", GetProblems(CreateEndless()));
+
+      SimulationModel CreateEndless() {
+        var endless = CreateLine(1, 1, Delay("a", 1), Delay("b", 1));
+        endless.Connections[^1].To = "a";
+        return endless;
+      }
+    }
+
+    public static TheoryData<string, SimulationModel> InvalidStructures {
+      get {
+        SimulationModel Change(SimulationModel model, Action<SimulationModel> change) { change(model); return model; }
+        ModelNode[] Part(params ModelNode[] nodes) => nodes;
+        SimulationModel CreateParts() => CreateSplit(1, Part(Delay("a", 1)), Part(Delay("b", 1)));
+        MachineNode impatient = CreateOven(2), hurried = CreateOven(2, 0);
+        impatient.Patience = Constant(1);
+        return new TheoryData<string, SimulationModel> {
+          { "p: The storage s does not exist", CreateLine(1, 1, Put("p")) },
+          { "t: A storage must be chosen", CreateLine(1, 1, new TakeNode { Id = "t" }) },
+          { "p: The number of items", AddStorage(CreateLine(1, 1, Put("p", 0))) },
+          { "s: There are more items", AddStorage(CreateLine(1, 1, Put("p")), 1, 2) },
+          { "s: The capacity", AddStorage(CreateLine(1, 1, Put("p")), 0) },
+          { "s: The id is used several times", AddStorage(CreateLine(1, 1, Delay("s", 1))) },
+          { "oven: Entities cannot give up", CreateLine(1, 1, impatient) },
+          { "oven: The time to wait for a batch", CreateLine(1, 1, hurried) },
+          { "oven: The size of a batch", CreateLine(1, 1, CreateOven(0)) },
+          { "r: Exactly one connection is required that leads back", CreateLine(1, 1, new RepeatNode { Id = "r" }) },
+          { "r: The maximum number of times", CreateLoop(3, 2) },
+          { "d: The connection to out has a role", Change(CreateLine(1, 1, Delay("d", 1)), x => x.Connections[1].Role = ConnectionRole.GaveUp) },
+          { "split: At least two connections", CreateSplit(1, Part(Delay("a", 1))) },
+          { "split: Parts can reach the exit out", Change(CreateParts(), x => x.Connections.Single(c => c.From == "a").To = "out") },
+          { "join: Entities can arrive that were not split up", Change(CreateParts(), x => x.Connections[0].To = "a") },
+          { "split: Parts can return", Change(CreateParts(), x => x.Connections.Single(c => c.From == "a").To = "split") },
+          { "split: All parts must end at the same join", Change(CreateParts(), x => {
+            x.Nodes.Add(new JoinNode { Id = "join2" });
+            x.Connections.Single(c => c.From == "a").To = "join2";
+            x.Connections.Add(Connect("join2", "after"));
+          }) },
+          { "x: resource can only be released after the join", Change(AddResources(CreateSplit(1, Part(Release("x", "resource")), Part(Delay("b", 1))), "resource"), x => {
+            x.Nodes.Add(Seize("before", "resource"));
+            x.Connections[0].To = "before";
+            x.Connections.Add(Connect("before", "split"));
+          }) },
+          // everything between the split and the way back takes no time, otherwise it would be valid
+          { "split: Entities can return to this node", CreateCircle(0) },
+        };
+      }
+    }
+
+    // A vehicle that takes and returns an item forever, with two parts in between
+    private static SimulationModel CreateCircle(double duration) {
+      var model = AddStorage(CreateSplit(1, new ModelNode[] { Delay("a", 0) }, new ModelNode[] { Delay("b", duration) }), initial: 1);
+      model.Nodes.RemoveAll(x => x.Id == "after" || x.Id == "out");
+      model.Connections.RemoveAll(x => x.From == "join" || x.From == "after" || x.From == "in");
+      model.Nodes.AddRange(new ModelNode[] { Take("t"), Put("p") });
+      model.Connections.AddRange(new[] { Connect("in", "t"), Connect("t", "split"), Connect("join", "p"), Connect("p", "t") });
+      return model;
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidStructures), DisableDiscoveryEnumeration = true)]
+    public void InvalidStructuresAreFound(string expected, SimulationModel model) => Assert.Contains(expected, GetProblems(model));
+
+    [Fact]
+    public void ItIsSufficientIfOnePartTakesTime() {
+      var model = CreateCircle(1);
+      Assert.Empty(ModelValidator.Validate(model));
+      Assert.InRange(GetResults(model, 100).Takes[0].Obtained, 99, 100);
+    }
+
+    [Fact]
+    public void ShortLoopsMayTakeNoTime() {
+      // unloads 20 items at once
+      var model = AddStorage(CreateLine(1, 1, Put("p"), new RepeatNode { Id = "r", Times = 20 }));
+      model.Connections.Add(Way("r", "p", ConnectionRole.Again));
+      Assert.Empty(ModelValidator.Validate(model));
+      var run = ModelRun.Create(model);
+      run.Run();
+      Assert.Equal(20, run.Storages["s"].Count);
+    }
+
+    [Fact]
+    public void StructureCannotBeChangedDuringARun() {
+      var oven = Machine("oven", 1);
+      var model = AddStorage(CreateLine(1, 5, oven, Put("p")));
+      model.Storages.Add(new ModelStorage { Id = "s2" });
+      var run = ModelRun.Create(model);
+      run.AdvanceTo(2);
+      oven.BatchSize = 2;
+      ((PutNode)model.Nodes[2]).Storage = "s2";
+      var message = Assert.Throws<ModelValidationException>(() => run.ChangeSettings(model)).Message;
+      Assert.Contains("oven: Whether it processes batches", message);
+      Assert.Contains("p: The storage cannot", message);
+    }
+    #endregion
+
     #region Fast-forward
     [Theory]
     [InlineData("Workshop.json")]
     [InlineData("RepairShop.json")]
+    [InlineData("BicycleFactory.json")]
+    [InlineData("ForkliftTransport.json")]
     public void FastForwardLeadsToTheSameStatesAndResults(string file) {
       var model = SimulationModel.Load(Path.Combine(AppContext.BaseDirectory, "Models", file));
       model.Run.Duration = 5000;

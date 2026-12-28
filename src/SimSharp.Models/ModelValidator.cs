@@ -45,9 +45,31 @@ namespace SimSharp.Models {
       return new Validation(model).Run();
     }
 
+    /// <summary>
+    /// Returns the join of each split, unless entities never get there. The model must be valid.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> FindJoins(SimulationModel model) {
+      var validation = new Validation(model);
+      validation.CheckSplits();
+      return validation.Joins;
+    }
+
+    /// <summary>
+    /// A split whose join has not been reached yet, on the way of an entity. It may be inside of an outer one. The entity that was split up may hold
+    /// a certain resource.
+    /// </summary>
+    private sealed record OpenSplit(string Id, bool IsHeld, OpenSplit Outer) {
+      public bool Contains(Func<OpenSplit, bool> condition) => condition(this) || Outer != null && Outer.Contains(condition);
+    }
+
     private sealed class Validation {
+      // For numbers that determine how many items or events are created at once
+      private const int MaxCount = 100000;
+
       private readonly SimulationModel model;
       private readonly List<ModelProblem> problems = new List<ModelProblem>();
+
+      public Dictionary<string, string> Joins { get; } = new Dictionary<string, string>();
 
       public Validation(SimulationModel model) {
         this.model = model;
@@ -59,6 +81,7 @@ namespace SimSharp.Models {
         if (model.Version != SimulationModel.CurrentVersion) Add(null, "The version " + model.Version + " is not supported.");
         if (!Enum.IsDefined(model.TimeUnit)) Add(null, "The time unit is unknown.");
         if (model.Resources == null || model.Resources.Contains(null)) Add(null, "The list of resources is invalid.");
+        if (model.Storages == null || model.Storages.Contains(null)) Add(null, "The list of storages is invalid.");
         if (model.Nodes == null || model.Nodes.Contains(null)) Add(null, "The list of nodes is invalid.");
         if (model.Connections == null || model.Connections.Contains(null)) Add(null, "The list of connections is invalid.");
         if (problems.Count > 0) return problems; // nothing else can be checked
@@ -66,10 +89,16 @@ namespace SimSharp.Models {
         CheckRun();
         CheckIds();
         foreach (var x in model.Resources) CheckCapacity(x.Id, x.Capacity);
+        foreach (var x in model.Storages) {
+          if (x.Capacity.HasValue) CheckCapacity(x.Id, x.Capacity.Value);
+          CheckCount(x.Id, "The number of items at the beginning", x.Initial, 0);
+          if (x.Initial > x.Capacity) Add(x.Id, "There are more items at the beginning than there is space.");
+        }
         foreach (var x in model.Nodes) CheckNode(x);
         if (!model.Nodes.OfType<SourceNode>().Any()) Add(null, "At least one source is required.");
         CheckConnections();
         // the ways can only be followed if the connections are correct
+        if (problems.Count == 0) CheckSplits();
         if (problems.Count == 0) CheckWays();
         if (problems.Count == 0) CheckHeldResources();
         return problems;
@@ -88,14 +117,24 @@ namespace SimSharp.Models {
       }
 
       private void CheckIds() {
-        var ids = model.Resources.Select(x => x.Id).Concat(model.Nodes.Select(x => x.Id)).ToList();
-        if (ids.Any(string.IsNullOrWhiteSpace)) Add(null, "Every node and resource must have an id.");
+        var ids = model.Resources.Select(x => x.Id).Concat(model.Storages.Select(x => x.Id)).Concat(model.Nodes.Select(x => x.Id)).ToList();
+        if (ids.Any(string.IsNullOrWhiteSpace)) Add(null, "Every node, resource and storage must have an id.");
         foreach (var x in ids.Where(x => !string.IsNullOrWhiteSpace(x)).GroupBy(x => x).Where(x => x.Count() > 1))
           Add(x.Key, "The id is used several times.");
       }
 
       private void CheckCapacity(string id, int capacity) {
         if (capacity <= 0) Add(id, "The capacity must be greater than 0.");
+      }
+
+      private void CheckCount(string id, string name, int count, int min = 1) {
+        if (count < min) Add(id, name + " must not be less than " + min + ".");
+        else if (count > MaxCount) Add(id, name + " must not be greater than " + MaxCount + ".");
+      }
+
+      private void CheckStorage(string id, string storage) {
+        if (storage == null) Add(id, "A storage must be chosen.");
+        else if (!model.Storages.Any(x => x.Id == storage)) Add(id, "The storage " + storage + " does not exist.");
       }
 
       private void CheckResource(string id, string resource) {
@@ -124,6 +163,12 @@ namespace SimSharp.Models {
           case MachineNode x:
             CheckCapacity(x.Id, x.Capacity);
             CheckDuration(x.Id, "The processing time", x.Processing);
+            if (x.BatchSize.HasValue) {
+              CheckCount(x.Id, "The size of a batch", x.BatchSize.Value);
+              if (x.Patience != null) Add(x.Id, "Entities cannot give up if they are processed in batches.");
+              var problem = x.MaxBatchWait.HasValue ? ModelDuration.GetProblem("time to wait for a batch", x.MaxBatchWait.Value, model.TimeUnit, false) : null;
+              if (problem != null) Add(x.Id, problem);
+            }
             if (x.Patience != null) CheckDuration(x.Id, "The patience", x.Patience, allowZero: false);
             if (x.Breakdown == null) break;
             CheckDuration(x.Id, "The time to failure", x.Breakdown.TimeToFailure, allowZero: false);
@@ -142,6 +187,23 @@ namespace SimSharp.Models {
           case ReleaseNode x:
             CheckResource(x.Id, x.Resource);
             break;
+          case PutNode x:
+            CheckStorage(x.Id, x.Storage);
+            CheckCount(x.Id, "The number of items", x.Count);
+            if (!Enum.IsDefined(x.WhenFull)) Add(x.Id, "It is unknown what happens if the storage is full.");
+            break;
+          case TakeNode x:
+            CheckStorage(x.Id, x.Storage);
+            CheckCount(x.Id, "The number of items", x.Count);
+            if (x.Patience != null) CheckDuration(x.Id, "The patience", x.Patience, allowZero: false);
+            break;
+          case RepeatNode x:
+            CheckCount(x.Id, "The number of times", x.Times);
+            if (x.MaxTimes.HasValue) {
+              CheckCount(x.Id, "The maximum number of times", x.MaxTimes.Value);
+              if (x.MaxTimes < x.Times) Add(x.Id, "The maximum number of times must not be less than the minimum.");
+            }
+            break;
           case BranchNode x:
             if (!Enum.IsDefined(x.Routing)) Add(x.Id, "The routing is unknown.");
             break;
@@ -157,6 +219,9 @@ namespace SimSharp.Models {
           if (from == null) Add(null, $"The connection from {x.From ?? "?"} to {x.To ?? "?"} starts at a node that does not exist.");
           if (to == null) Add(from?.Id, $"The connection from {x.From ?? "?"} to {x.To ?? "?"} ends at a node that does not exist.");
           if (to is SourceNode) Add(to.Id, "A source must not be the end of a connection.");
+          if (x.Role != null && from != null) {
+            if (!Enum.IsDefined(x.Role.Value) || !CanHaveRole(from, x.Role.Value)) Add(from.Id, "The connection to " + x.To + " has a role that is not possible here.");
+          }
           if (x.Weight != null) {
             if (from != null && !(from is BranchNode { Routing: BranchRouting.Weighted })) Add(from.Id, "Only the connections of a weighted branch can have a weight.");
             else if (!double.IsFinite(x.Weight.Value) || x.Weight < 0) Add(from?.Id, "The weight of a connection must not be negative.");
@@ -164,7 +229,9 @@ namespace SimSharp.Models {
         }
 
         foreach (var node in nodes.Values) {
-          var next = model.Connections.Where(x => x.From == node.Id).ToList();
+          var all = model.Connections.Where(x => x.From == node.Id).ToList();
+          var next = all.Where(x => x.Role == null).ToList();
+          if (all.Count(x => x.Role == ConnectionRole.GaveUp) > 1) Add(node.Id, "There can only be one connection for those that give up.");
           switch (node) {
             case ExitNode _:
               if (next.Count > 0) Add(node.Id, "An exit must not have a connection to another node.");
@@ -176,10 +243,53 @@ namespace SimSharp.Models {
               if (branch.Routing == BranchRouting.LeastBusy && next.Select(x => Find(x.To)).Any(x => x != null && !(x is MachineNode || x is DelayNode)))
                 Add(node.Id, "To choose the least busy node, all connections must end at a machine or a delay.");
               break;
+            case RepeatNode _:
+              if (all.Count(x => x.Role == ConnectionRole.Again) != 1) Add(node.Id, "Exactly one connection is required that leads back.");
+              if (next.Count != 1) Add(node.Id, "Exactly one connection is required for those that do not go back anymore.");
+              break;
+            case SplitNode _:
+              if (next.Count < 2) Add(node.Id, "At least two connections to other nodes are required, one for each part.");
+              foreach (var x in next.GroupBy(x => x.To).Where(x => x.Count() > 1)) Add(node.Id, "There are several connections to " + x.Key + ".");
+              break;
             default:
               if (next.Count != 1) Add(node.Id, "Exactly one connection to another node is required, use a branch for several ones.");
               break;
           }
+        }
+      }
+
+      private static bool CanHaveRole(ModelNode from, ConnectionRole role) => role == ConnectionRole.Again ? from is RepeatNode
+        : from is MachineNode || from is SeizeNode || from is PutNode || from is TakeNode;
+
+      // Follows the entities and their parts. This includes ways with a weight of 0, because the weights can be changed
+      // while entities are on their way
+      public void CheckSplits() {
+        var next = model.Connections.ToLookup(x => x.From, x => x.To);
+        var nodes = model.Nodes.ToDictionary(x => x.Id);
+        var visited = new HashSet<(string, OpenSplit)>();
+        var open = new Stack<(string Id, OpenSplit Split)>(model.Nodes.OfType<SourceNode>().Select(x => (x.Id, (OpenSplit)null)));
+        var found = new HashSet<(string, string)>(); // each problem is only reported once
+        void AddOnce(string id, string message) { if (found.Add((id, message))) Add(id, message); }
+        while (open.Count > 0) {
+          var (id, split) = open.Pop();
+          if (!visited.Add((id, split))) continue;
+          if (nodes[id] is SplitNode) {
+            if (split != null && split.Contains(x => x.Id == id)) {
+              AddOnce(id, "Parts can return to this node, they have to reach a join before.");
+              continue;
+            }
+            split = new OpenSplit(id, false, split);
+          } else if (nodes[id] is JoinNode) {
+            if (split == null) {
+              AddOnce(id, "Entities can arrive that were not split up.");
+              continue;
+            }
+            if (!Joins.TryAdd(split.Id, id) && Joins[split.Id] != id) AddOnce(split.Id, "All parts must end at the same join.");
+            split = split.Outer;
+          } else if (nodes[id] is ExitNode && split != null) {
+            AddOnce(split.Id, "Parts can reach the exit " + id + ", they have to end at a join.");
+          }
+          foreach (var x in next[id]) open.Push((x, split));
         }
       }
 
@@ -188,13 +298,26 @@ namespace SimSharp.Models {
         var next = ways.ToLookup(x => x.From, x => x.To);
         var previous = ways.ToLookup(x => x.To, x => x.From);
 
-        var canLeave = Reach(model.Nodes.OfType<ExitNode>().Select(x => x.Id), previous);
+        // Entities that move items may circulate forever, e.g., vehicles
+        var canLeave = Reach(model.Nodes.Where(x => x is ExitNode || x is TakeNode || x is PutNode).Select(x => x.Id), previous);
         foreach (var x in model.Nodes.Where(x => !canLeave.Contains(x.Id))) Add(x.Id, "There is no way to an exit.");
 
-        // Entities would circulate without the clock ever advancing
-        var instant = model.Nodes.Where(x => x is BranchNode || x is SeizeNode || x is ReleaseNode || x is DelayNode { Duration.IsZero: true } || x is MachineNode { Processing.IsZero: true })
+        // Entities would circulate without the clock ever advancing. Those that are sent back do not have to be considered, because this ends
+        // at some time, and those that lose their patience have waited before.
+        var nodes = model.Nodes.ToDictionary(x => x.Id);
+        var instant = model.Nodes.Where(x => x is BranchNode || x is SeizeNode || x is ReleaseNode || x is PutNode || x is TakeNode
+            || x is RepeatNode || x is SplitNode || x is JoinNode || x is DelayNode { Duration.IsZero: true } || x is MachineNode { Processing.IsZero: true })
           .Select(x => x.Id).ToHashSet();
-        var instantNext = ways.Where(x => instant.Contains(x.From) && instant.Contains(x.To)).ToLookup(x => x.From, x => x.To);
+        var instantWays = ways.Where(x => instant.Contains(x.From) && instant.Contains(x.To) && !(nodes[x.From] is SplitNode)
+          && (x.Role == null || x.Role == ConnectionRole.GaveUp && nodes[x.From] is PutNode)).Select(x => (x.From, x.To)).ToList();
+        var instantNext = instantWays.ToLookup(x => x.From, x => x.To);
+        // An entity only passes a split immediately if all parts do, which may depend on other splits
+        var splits = Joins.ToList();
+        while (splits.RemoveAll(split => {
+          if (!next[split.Key].All(x => instant.Contains(x) && Reach(new[] { x }, instantNext).Contains(split.Value))) return false;
+          instantWays.Add((split.Key, split.Value));
+          return true;
+        }) > 0) instantNext = instantWays.ToLookup(x => x.From, x => x.To);
         foreach (var id in instant)
           if (Reach(instantNext[id], instantNext).Contains(id)) Add(id, "Entities can return to this node without any time passing.");
       }
@@ -202,22 +325,34 @@ namespace SimSharp.Models {
       // Follows the entities, separately for each resource. This includes ways with a weight of 0, because the weights
       // can be changed while entities are on their way
       private void CheckHeldResources() {
-        var next = model.Connections.ToLookup(x => x.From, x => x.To);
+        var next = model.Connections.ToLookup(x => x.From);
         var nodes = model.Nodes.ToDictionary(x => x.Id);
         foreach (var resource in model.Resources) {
-          var visited = new HashSet<(string Id, bool IsHeld)>();
-          var open = new Stack<(string Id, bool IsHeld)>(model.Nodes.OfType<SourceNode>().Select(x => (x.Id, false)));
+          var visited = new HashSet<(string, bool, OpenSplit)>();
+          var open = new Stack<(string Id, bool IsHeld, OpenSplit Split)>(model.Nodes.OfType<SourceNode>().Select(x => (x.Id, false, (OpenSplit)null)));
           while (open.Count > 0) {
-            var (id, isHeld) = open.Pop();
-            if (!visited.Add((id, isHeld))) continue;
-            if (nodes[id] is SeizeNode seize && seize.Resource == resource.Id) {
-              if (isHeld) Add(id, "Entities can arrive that already hold " + (resource.Name ?? resource.Id) + ", it has to be released before.");
+            var (id, isHeld, split) = open.Pop();
+            if (!visited.Add((id, isHeld, split))) continue;
+            var isHeldByWhole = split != null && split.Contains(x => x.IsHeld);
+            var hasObtained = false;
+            if (nodes[id] is SplitNode) {
+              split = new OpenSplit(id, isHeld, split);
+              isHeld = false;
+            } else if (nodes[id] is JoinNode) {
+              // parts release what they still hold
+              isHeld = split.IsHeld;
+              split = split.Outer;
+            } else if (nodes[id] is SeizeNode seize && seize.Resource == resource.Id) {
+              hasObtained = true;
+              if (isHeld || isHeldByWhole) Add(id, "Entities can arrive that already hold " + (resource.Name ?? resource.Id) + ", it has to be released before.");
               isHeld = true;
             } else if (nodes[id] is ReleaseNode release && release.Resource == resource.Id) {
-              if (!isHeld) Add(id, "Entities can arrive that do not hold " + (resource.Name ?? resource.Id) + ".");
+              if (!isHeld && isHeldByWhole) Add(id, (resource.Name ?? resource.Id) + " can only be released after the join, because it was obtained before the split.");
+              else if (!isHeld) Add(id, "Entities can arrive that do not hold " + (resource.Name ?? resource.Id) + ".");
               isHeld = false;
             }
-            foreach (var x in next[id]) open.Push((x, isHeld));
+            // those that have given up did not obtain it
+            foreach (var x in next[id]) open.Push((x.To, isHeld && !(hasObtained && x.Role == ConnectionRole.GaveUp), split));
           }
         }
       }

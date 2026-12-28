@@ -48,9 +48,30 @@ namespace SimSharp.Models {
       TriggerRequest();
     }
 
+    /// <summary>Occurs after requests were processed, unlike <see cref="PreemptiveResource.Changed"/> not in between.</summary>
+    public event Action Updated;
+
+    protected override void TriggerRequest(Event @event = null) {
+      base.TriggerRequest(@event);
+      Updated?.Invoke();
+    }
+
     protected override void DoRequest(PreemptiveRequest request) {
       // Otherwise, it would interrupt a user without obtaining the resource
       if (InUse <= Capacity) base.DoRequest(request);
+    }
+  }
+
+  /// <summary>
+  /// If the capacity is reduced, the items remain, but no others are added until enough of them were taken.
+  /// </summary>
+  internal sealed class ChangeableStore : Store<object> {
+    public ChangeableStore(Simulation environment, IEnumerable<object> items, int? capacity)
+      : base(environment, items, capacity ?? int.MaxValue, getPolicy: QueuePolicy.Priority, putPolicy: QueuePolicy.Priority) { }
+
+    public void SetCapacity(int? capacity) {
+      Capacity = capacity ?? int.MaxValue;
+      TriggerPut();
     }
   }
 }

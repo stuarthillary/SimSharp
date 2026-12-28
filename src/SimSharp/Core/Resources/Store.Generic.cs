@@ -25,7 +25,10 @@ namespace SimSharp {
   /// <typeparam name="T">The type of the items.</typeparam>
   public class Store<T> : IObservableStore {
 
-    public int Capacity { get; }
+    /// <summary>
+    /// The maximum number of items. Derived classes that increase it have to call <see cref="TriggerPut"/> afterwards.
+    /// </summary>
+    public int Capacity { get; protected set; }
 
     public int Count { get { return items.Count; } }
 
@@ -253,7 +256,10 @@ namespace SimSharp {
       return entry;
     }
 
-    private void TriggerPut(Event @event = null) {
+    /// <summary>
+    /// Processes the waiting puts for which there is free capacity.
+    /// </summary>
+    protected void TriggerPut(Event @event = null) {
       while (putQueue.Count > 0 && items.Count < Capacity) {
         var put = putQueue.Dequeue();
         PutWaitingTime?.Add(Environment.ToDouble(Environment.NowT - put.TimeT));

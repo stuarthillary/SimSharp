@@ -4,6 +4,8 @@ import { DURATIONS, TYPES } from './document.js';
 const WIDTH = 120, HEIGHT = 64, GAP = 24, MOVE_MS = 300;
 const MAX_ACTIVE = 4, PER_ROW = 5;
 const UNITS = { seconds: 's', minutes: 'min', hours: 'h', days: 'd' };
+const ROLES = { again: 'again', gaveUp: 'gives up' };
+const PASSIVE = ['resource', 'storage']; // entities do not go there
 const ROUTING = { weighted: 'random', roundRobin: 'in turns', leastBusy: 'least busy' };
 
 const svg = (name, attributes = {}, text) => {
@@ -57,7 +59,7 @@ export class Canvas {
   }
   fit() {
     const { clientWidth: width, clientHeight: height } = this.root;
-    const all = this.model ? [...this.model.nodes, ...this.model.resources].map(x => this.model.layout[x.id]) : [];
+    const all = this.model ? this.items.map(x => this.model.layout[x.id]) : [];
     if (all.length === 0) return this.setView({ x: 0, y: 0, scale: 1 });
     const xs = all.map(p => p.x), ys = all.map(p => p.y);
     const left = Math.min(...xs) - 90, right = Math.max(...xs) + 90, top = Math.min(...ys) - 100, bottom = Math.max(...ys) + 110;
@@ -65,17 +67,19 @@ export class Canvas {
     this.setView({ scale, x: (left + right) / 2 - width / scale / 2, y: (top + bottom) / 2 - height / scale / 2 });
   }
 
+  get items() { return [...this.model.nodes, ...this.model.resources, ...this.model.storages]; }
+
   // selection is { id } of an element, { connection } with its index, or null
   render(model, { selection = null, problems = new Set(), editable = true } = {}) {
     this.model = model;
     this.elements.clear();
     this.drawing.replaceChildren();
     for (const x of model.nodes) {
-      const from = model.layout[x.resource ?? x.breakdown?.repairedBy], to = model.layout[x.id];
+      const from = model.layout[x.resource ?? x.storage ?? x.breakdown?.repairedBy], to = model.layout[x.id];
       if (from) this.drawing.append(svg('line', { class: 'repair', x1: from.x, y1: from.y, x2: to.x, y2: to.y }));
     }
     model.connections.forEach((x, i) => this.drawConnection(x, i, selection?.connection === i));
-    for (const x of [...model.nodes, ...model.resources]) this.drawElement(x, { isSelected: selection?.id === x.id, hasProblem: problems.has(x.id), editable });
+    for (const x of this.items) this.drawElement(x, { isSelected: selection?.id === x.id, hasProblem: problems.has(x.id), editable });
     for (const [id, state] of this.states) this.showStatus(state, this.elements.get(id));
     this.root.classList.toggle('editable', editable);
   }
@@ -107,20 +111,21 @@ export class Canvas {
     g.append(svg('path', { d, class: 'hit' }), svg('path', { d, class: 'connection', 'marker-end': 'url(#arrow)' }));
 
     const node = nodes.find(x => x.id === connection.from);
+    if (connection.role) g.append(svg('text', { ...label, class: 'muted label' }, node.type === 'put' ? 'if full' : ROLES[connection.role]));
     if (node.routing === 'weighted') {
       const total = connections.filter(x => x.from === node.id).reduce((sum, x) => sum + (x.weight ?? 1), 0);
-      if (total > 0) g.append(svg('text', { ...label, class: 'muted' }, Math.round((connection.weight ?? 1) / total * 1000) / 10 + '%'));
+      if (total > 0) g.append(svg('text', { ...label, class: 'muted label' }, Math.round((connection.weight ?? 1) / total * 1000) / 10 + '%'));
     }
     this.drawing.append(g);
   }
 
   drawElement(item, { isSelected, hasProblem, editable }) {
-    const { x, y } = this.model.layout[item.id], name = item.name || item.id, type = item.type ?? 'resource';
+    const { x, y } = this.model.layout[item.id], name = item.name || item.id, type = item.type ?? (this.model.storages.includes(item) ? 'storage' : 'resource');
     const g = svg('g', { class: ['element', isSelected && 'selected', hasProblem && 'problem'].filter(Boolean).join(' '), 'data-id': item.id });
-    const box = svg('rect', { class: 'box', x: x - WIDTH / 2, y: y - HEIGHT / 2, width: WIDTH, height: HEIGHT, rx: type === 'resource' ? 0 : 8 });
-    const status = svg('text', { x, y: y + 26, class: 'muted' }, this.describe(item));
+    const box = svg('rect', { class: 'box', x: x - WIDTH / 2, y: y - HEIGHT / 2, width: WIDTH, height: HEIGHT, rx: PASSIVE.includes(type) ? 0 : 8 });
+    const status = svg('text', { x, y: y + 26, class: 'muted' }, this.describe(item, type));
     const more = svg('text', { x: x + WIDTH / 2 - 6, y: y + 4 });
-    const waiting = svg('text', { x, y: y + HEIGHT / 2 + (type === 'resource' ? 16 : 14 + 2 * GAP + 6), class: 'muted' });
+    const waiting = svg('text', { x, y: y + HEIGHT / 2 + (PASSIVE.includes(type) ? 16 : 14 + 2 * GAP + 6), class: 'muted' });
     g.append(svg('title', {}, name), box, svg('text', { x, y: y - 16, class: 'title' }, shorten(name, 16)), status, more, waiting);
     if (this.states.size === 0) g.append(svg('text', { x, y: y + 5, class: 'muted kind' }, TYPES[type].label.toLowerCase()));
     if (hasProblem) g.append(svg('text', { x: x - WIDTH / 2 + 10, y: y - 16, class: 'warning' }, '⚠'));
@@ -130,16 +135,23 @@ export class Canvas {
   }
 
   // The settings that matter most, while there is no run
-  describe(item) {
+  describe(item, type) {
     const duration = x => x ? Number(DURATIONS[x.type].mean(x).toPrecision(3)) + ' ' + UNITS[this.model.timeUnit] : '?';
     const units = item.capacity > 1 ? ' × ' + item.capacity : '';
-    switch (item.type) {
+    const nameOf = (items, id, missing) => items.find(x => x.id === id)?.name || id || missing;
+    switch (type) {
       case 'source': return 'every ' + duration(item.interarrival);
-      case 'machine': return duration(item.processing) + units;
+      case 'machine': return duration(item.processing) + (item.batchSize ? ' for ' + item.batchSize : '') + units;
       case 'delay': return duration(item.duration);
       case 'seize':
-      case 'release': return shorten(this.model.resources.find(x => x.id === item.resource)?.name || item.resource || 'no resource', 16);
+      case 'release': return shorten(nameOf(this.model.resources, item.resource, 'no resource'), 16);
+      case 'put': return shorten('+' + item.count + ' ' + nameOf(this.model.storages, item.storage, 'no storage'), 18);
+      case 'take': return shorten('−' + item.count + ' ' + nameOf(this.model.storages, item.storage, 'no storage'), 18);
+      case 'repeat': return item.times + (item.maxTimes ? '–' + item.maxTimes : '') + ' times';
+      case 'storage': return item.capacity ? 'space for ' + item.capacity : 'no limit';
       case 'branch': return ROUTING[item.routing];
+      case 'split':
+      case 'join':
       case 'exit': return '';
       default: return item.capacity + ' available';
     }
@@ -179,7 +191,7 @@ export class Canvas {
     const targets = new Map();
     for (const state of this.states.values()) {
       const { type } = this.elements.get(state.id), { x, y } = layout[state.id];
-      if (type !== 'machine' && type !== 'delay' && type !== 'seize') continue;
+      if (!['machine', 'delay', 'seize', 'put', 'take', 'split'].includes(type)) continue;
       const active = state.activeItems.slice(0, MAX_ACTIVE);
       active.forEach((item, i) => targets.set(item.id, { x: x + (i - (active.length - 1) / 2) * GAP, y, name: item.name }));
       state.waitingItems.forEach((item, i) => targets.set(item.id, {
@@ -190,8 +202,9 @@ export class Canvas {
       let e = this.entities.get(id);
       if (!e) {
         e = this.createEntity(id, target.name);
-        // others were already there, but there was not enough space to display them
-        place(e, created.has(id) ? layout[id.slice(0, id.lastIndexOf('/'))] : target);
+        // others were already there, but there was not enough space to display them. Parts come from the whole entity.
+        const slash = id.lastIndexOf('/'), dot = id.lastIndexOf('.');
+        place(e, created.has(id) ? layout[id.slice(0, slash)] : dot > slash && targets.get(id.slice(0, dot)) || target);
         e.getBoundingClientRect(); // otherwise, it would not move from there
       }
       place(e, target);
@@ -230,6 +243,10 @@ export class Canvas {
       case 'source': status.textContent = state.total + ' created'; break;
       case 'exit': status.textContent = state.total + ' completed'; break;
       case 'delay': status.textContent = state.active + ' on the way'; break;
+      case 'split': status.textContent = state.active + ' split up'; break;
+      case 'storage': status.textContent = item.capacity ? `${state.active} of ${item.capacity}` : state.active + ' items'; break;
+      case 'put':
+      case 'take':
       case 'seize':
         status.textContent = state.waiting > 0 ? state.waiting + ' waiting' : 'nobody waits';
         waiting.textContent = gaveUp || '';
@@ -247,8 +264,8 @@ export class Canvas {
         waiting.textContent = [state.waiting > state.waitingItems.length && state.waiting + ' waiting', gaveUp].filter(Boolean).join(', ');
       }
     }
-    if (type === 'machine' || type === 'delay') more.textContent = state.active > MAX_ACTIVE ? '…' : '';
+    if (['machine', 'delay', 'split'].includes(type)) more.textContent = state.active > MAX_ACTIVE ? '…' : '';
     box.classList.toggle('broken', state.broken > 0);
-    box.classList.toggle('working', !state.broken && state.active > 0 && type !== 'delay');
+    box.classList.toggle('working', !state.broken && state.active > 0 && (type === 'machine' || type === 'resource'));
   }
 }

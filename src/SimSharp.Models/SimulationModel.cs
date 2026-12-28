@@ -16,6 +16,7 @@ namespace SimSharp.Models {
   /// </summary>
   /// <remarks>
   /// The model is a graph: entities enter at a <see cref="SourceNode"/> and follow the connections until they reach an <see cref="ExitNode"/>.
+  /// They may also circulate forever, e.g., vehicles, if they use a storage on their way.
   /// All durations are numbers in the <see cref="TimeUnit"/> of the model.
   /// </remarks>
   public sealed class SimulationModel {
@@ -28,10 +29,11 @@ namespace SimSharp.Models {
     public ModelTimeUnit TimeUnit { get; set; } = ModelTimeUnit.Minutes;
     public RunSettings Run { get; set; } = new RunSettings();
     public List<ModelResource> Resources { get; set; } = new List<ModelResource>();
+    public List<ModelStorage> Storages { get; set; } = new List<ModelStorage>();
     public List<ModelNode> Nodes { get; set; } = new List<ModelNode>();
     public List<Connection> Connections { get; set; } = new List<Connection>();
     /// <summary>
-    /// The positions of nodes and resources by their id. They do not affect the simulation, and may be missing.
+    /// The positions of nodes, resources and storages by their id. They do not affect the simulation, and may be missing.
     /// </summary>
     public Dictionary<string, Position> Layout { get; set; } = new Dictionary<string, Position>();
 
@@ -62,10 +64,23 @@ namespace SimSharp.Models {
   /// Something of which there is a limited number, e.g., technicians. It is shared by all nodes that refer to it.
   /// </summary>
   public sealed class ModelResource {
-    /// <summary>Must be different from the ids of all other resources and nodes.</summary>
+    /// <summary>Must be different from the ids of all other resources, storages and nodes.</summary>
     public string Id { get; set; }
     public string Name { get; set; }
     public int Capacity { get; set; } = 1;
+  }
+
+  /// <summary>
+  /// A place for items that entities add at a <see cref="PutNode"/> and take at a <see cref="TakeNode"/>.
+  /// </summary>
+  public sealed class ModelStorage {
+    /// <summary>Must be different from the ids of all other storages, resources and nodes.</summary>
+    public string Id { get; set; }
+    public string Name { get; set; }
+    /// <summary>The number of items for which there is space, or null if there is no limit.</summary>
+    public int? Capacity { get; set; }
+    /// <summary>The number of items at the beginning.</summary>
+    public int Initial { get; set; }
   }
 
   /// <summary>
@@ -79,6 +94,18 @@ namespace SimSharp.Models {
     /// from a <see cref="BranchNode"/> with <see cref="BranchRouting.Weighted"/>.
     /// </summary>
     public double? Weight { get; set; }
+    /// <summary>When entities follow this connection, or null if this is the usual one.</summary>
+    public ConnectionRole? Role { get; set; }
+  }
+
+  public enum ConnectionRole {
+    /// <summary>Entities follow it until they have been at a <see cref="RepeatNode"/> often enough.</summary>
+    Again,
+    /// <summary>
+    /// Entities follow it if they had to wait for too long at a machine, <see cref="SeizeNode"/> or <see cref="TakeNode"/>,
+    /// or if there was no space at a <see cref="PutNode"/>.
+    /// </summary>
+    GaveUp
   }
 
   /// <summary>

@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "name": "Bank renege",
+  "description": "Customers wait at the counter, but leave if this takes too long.",
+  "timeUnit": "minutes",
+  "run": {
+    "seed": 41,
+    "duration": 500,
+    "warmUp": 0
+  },
+  "resources": [],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "customers",
+      "name": "Customers",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 10
+      },
+      "maxCount": 10,
+      "entityName": "Customer"
+    },
+    {
+      "type": "machine",
+      "id": "counter",
+      "name": "Counter",
+      "processing": {
+        "type": "exponential",
+        "mean": 12
+      },
+      "patience": {
+        "type": "uniform",
+        "min": 1,
+        "max": 3
+      }
+    },
+    {
+      "type": "exit",
+      "id": "served",
+      "name": "Served"
+    }
+  ],
+  "connections": [
+    {
+      "from": "customers",
+      "to": "counter"
+    },
+    {
+      "from": "counter",
+      "to": "served"
+    }
+  ],
+  "layout": {
+    "customers": {
+      "x": 80,
+      "y": 120
+    },
+    "counter": {
+      "x": 240,
+      "y": 120
+    },
+    "served": {
+      "x": 400,
+      "y": 120
+    }
+  }
+}

@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "name": "Simple shop",
+  "description": "Two machines can only start the next part after the packer has taken the previous one. There is always enough material.",
+  "timeUnit": "seconds",
+  "run": {
+    "seed": 41,
+    "duration": 28800,
+    "warmUp": 0
+  },
+  "resources": [
+    {
+      "id": "machines",
+      "name": "Machines",
+      "capacity": 2
+    },
+    {
+      "id": "packer",
+      "name": "Packer",
+      "capacity": 1
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "material",
+      "name": "Material",
+      "interarrival": {
+        "type": "constant",
+        "value": 8
+      },
+      "entityName": "Part"
+    },
+    {
+      "type": "seize",
+      "id": "toMachine",
+      "name": "Wait for machine",
+      "resource": "machines"
+    },
+    {
+      "type": "delay",
+      "id": "machining",
+      "name": "Machining",
+      "duration": {
+        "type": "normal",
+        "mean": 20,
+        "standardDeviation": 5
+      }
+    },
+    {
+      "type": "seize",
+      "id": "toPacker",
+      "name": "Wait for packer",
+      "resource": "packer"
+    },
+    {
+      "type": "release",
+      "id": "leaveMachine",
+      "name": "Leave machine",
+      "resource": "machines"
+    },
+    {
+      "type": "delay",
+      "id": "packing",
+      "name": "Packing",
+      "duration": {
+        "type": "normal",
+        "mean": 10,
+        "standardDeviation": 2
+      }
+    },
+    {
+      "type": "release",
+      "id": "leavePacker",
+      "name": "Leave packer",
+      "resource": "packer"
+    },
+    {
+      "type": "exit",
+      "id": "packed",
+      "name": "Packed"
+    }
+  ],
+  "connections": [
+    {
+      "from": "material",
+      "to": "toMachine"
+    },
+    {
+      "from": "toMachine",
+      "to": "machining"
+    },
+    {
+      "from": "machining",
+      "to": "toPacker"
+    },
+    {
+      "from": "toPacker",
+      "to": "leaveMachine"
+    },
+    {
+      "from": "leaveMachine",
+      "to": "packing"
+    },
+    {
+      "from": "packing",
+      "to": "leavePacker"
+    },
+    {
+      "from": "leavePacker",
+      "to": "packed"
+    }
+  ],
+  "layout": {
+    "material": {
+      "x": 80,
+      "y": 120
+    },
+    "toMachine": {
+      "x": 240,
+      "y": 120
+    },
+    "machining": {
+      "x": 400,
+      "y": 120
+    },
+    "toPacker": {
+      "x": 560,
+      "y": 120
+    },
+    "leaveMachine": {
+      "x": 720,
+      "y": 120
+    },
+    "packing": {
+      "x": 880,
+      "y": 120
+    },
+    "leavePacker": {
+      "x": 1040,
+      "y": 120
+    },
+    "packed": {
+      "x": 1200,
+      "y": 120
+    },
+    "machines": {
+      "x": 400,
+      "y": 300
+    },
+    "packer": {
+      "x": 880,
+      "y": 300
+    }
+  }
+}

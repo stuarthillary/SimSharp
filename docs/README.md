@@ -377,7 +377,7 @@ run.Run();
 Console.WriteLine(run.TimeInSystem.Mean); // in the time unit of the model
 ```
 
-The nodes are `source`, `machine`, `delay`, `branch`, and `exit`. Machines may break down, and a repair may require a resource that is shared by several machines:
+The nodes are `source`, `machine`, `delay`, `seize`, `release`, `branch`, and `exit`. Machines may break down, and a repair may require a resource that is shared by several machines:
 
 ```json
 {
@@ -393,7 +393,34 @@ The nodes are `source`, `machine`, `delay`, `branch`, and `exit`. Machines may b
 }
 ```
 
-The positions of the elements are saved in `layout` and do not affect the simulation. A model may be incomplete while it is edited: `ModelValidator.Validate` returns all problems with the id of the element, and `ModelRun.Create` throws a `ModelValidationException` if there are any. See [Workshop.json](../src/Samples/Models/Workshop.json) for a complete model.
+Entities can also hold a resource while they pass several nodes. They wait for one unit at a `seize` node and return it at a `release` node, or when they leave the model:
+
+```json
+{
+  "type": "seize",
+  "id": "waitForBench",
+  "resource": "bench",
+  "interruptsOthers": false,
+  "patience": { "type": "normal", "mean": 60, "standardDeviation": 10 }
+}
+```
+
+* Entities with a smaller `priority`, which is a setting of their source, are served first. With `interruptsOthers`, they also take the resource from less important entities. Those wait until they have it again. Whether their work then continues or starts again is `whenInterrupted` of the node where they obtained the resource.
+* Machines and `seize` nodes can have a `patience`. Entities that have to wait for longer give up and leave the model. They are not included in `TimeInSystem`.
+* Repairs come before all entities that wait for the same resource. If `interruptsOthers` is set in the `breakdown`, they also take it from an entity. Without this, a machine is never repaired if the entity in it holds the only technician.
+
+The positions of the elements are saved in `layout` and do not affect the simulation. A model may be incomplete while it is edited: `ModelValidator.Validate` returns all problems with the id of the element, and `ModelRun.Create` throws a `ModelValidationException` if there are any.
+
+These are complete models, most of them describe the same system as one of the samples below. The results are similar, but not identical:
+
+* [Workshop](../src/Samples/Models/Workshop.json): breakdowns, a shared technician, and rework
+* [BankRenege](../src/Samples/Models/BankRenege.json): patience
+* [KanbanControl](../src/Samples/Models/KanbanControl.json): a limited number of kanbans
+* [SimpleShop](../src/Samples/Models/SimpleShop.json): machines that are blocked until the next step is available
+* [RepairShop](../src/Samples/Models/RepairShop.json): two resources at the same time, and urgent repairs that interrupt others. In contrast to the sample, urgent devices also obtain a bench first
+* [MachineShop](../src/Samples/Models/MachineShop.json): repairs that interrupt the other jobs of the repairman
+
+There is always enough material in the shops. It is created faster than it is processed, so the queue in front of the first step grows all the time and `WIP` and `TimeInSystem` are not meaningful.
 
 #### Editing and Playing a Model
 
@@ -405,7 +432,7 @@ dotnet run --project src/SimSharp.Studio -- --model Workshop.json
 
 Then open http://localhost:5180, or choose another port with `--port`. Without `--model`, an example is displayed.
 
-* Drag elements from the list on the left onto the canvas. To connect them, drag from the circle of an element to the next one. Drag from a resource to a machine that it should repair.
+* Drag elements from the list on the left onto the canvas. To connect them, drag from the circle of an element to the next one. Drag from a resource to a machine that it should repair, or to a *Seize* or *Release* element that should use it.
 * The settings of the selected element or connection are on the right. If nothing is selected, these are the settings of the model and the run. `Delete` removes the selection, `Ctrl+Z` undoes a change.
 * Drag the background to move the view and use the mouse wheel to zoom.
 * Everything that prevents a simulation is listed on the right and marked on the canvas. Incomplete models can be saved as well.
@@ -413,12 +440,14 @@ Then open http://localhost:5180, or choose another port with `--port`. Without `
 
 *Run* plays the model in the same drawing. It can be paused, continued until the next change, and played at different speeds. The time either passes steadily, or the periods in which nothing changes are skipped.
 
-The settings can also be changed while the model plays or is paused, e.g., to see what a second technician would do. The run continues with them immediately, and *Restart* uses them from the beginning:
+The results are displayed below the drawing and updated while the model plays: how many entities were completed or gave up and how long they took, how much machines and resources are used, and how long entities wait for them. They start after the warm-up. Click on a name to select the element.
+
+The settings can also be changed while the model plays or is paused, e.g., to see what a second technician would do. The run continues with them immediately, and *Restart* uses them from the beginning. The results of a run include the time before a change, so restart it to compare settings:
 
 * What has already begun keeps its duration, e.g., an entity that is processed. The time until the next arrival or breakdown starts again if its distribution is changed.
 * If a capacity is reduced, nobody is interrupted. For some time, there may be more in use than available.
 * If a setting is not valid, the run continues with the previous ones until it is corrected.
-* Elements and connections, the time unit, the warm-up and the seed can only be changed after going *Back to editing*. Changes that were made during the run remain, and can be undone there.
+* Elements and connections, the resource of a *Seize* or *Release* element, the time unit, the warm-up and the seed can only be changed after going *Back to editing*. Changes that were made during the run remain, and can be undone there.
 
 To play a model in another application, use `LiveRun`, which simulates in slices and returns the states that have changed. The results do not depend on how a run is divided:
 
@@ -428,7 +457,7 @@ foreach (var state in live.AdvanceTo(60)) // or Step() until the next change
   Console.WriteLine($"{state.Time}: {state.Active} active and {state.Waiting} waiting at {state.Id}");
 ```
 
-`ChangeSettings` of `LiveRun` and `ModelRun` continues with the settings of a changed model.
+`ModelRun.GetResults` returns the statistics between the end of the warm-up and the current time, e.g., `live.Run.GetResults().Machines[0].Utilization.Mean`. `ChangeSettings` of `LiveRun` and `ModelRun` continues with the settings of a changed model.
 
 ### Samples
 

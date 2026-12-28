@@ -3,6 +3,7 @@ import { ModelDocument, createModel } from './document.js';
 import { addCanvasGestures, createPalette } from './gestures.js';
 import { Player, post, send } from './player.js';
 import { showProperties } from './properties.js';
+import { ResultsPanel } from './results.js';
 
 const $ = id => document.getElementById(id);
 const canvas = new Canvas($('canvas'));
@@ -33,6 +34,15 @@ const editor = {
   commitInput() { document.activeElement?.blur?.(); }
 };
 
+const resultsPanel = new ResultsPanel($('results'), id => editor.select({ id }));
+let areResultsVisible = true;
+// Names, for example, do not affect the results
+const getSettings = model => JSON.stringify(model, (key, x) => ['name', 'entityName', 'description', 'run', 'layout'].includes(key) ? undefined : x);
+function showResults(results) {
+  run.results = results;
+  resultsPanel.update(results, doc, { warmUpEnd: run.warmUpEnd, isChanged: run.isChanged });
+}
+
 function render() {
   if (selection?.id && !doc.find(selection.id) || selection?.connection >= doc.model.connections.length) selection = null;
   canvas.render(doc.model, { selection, problems: new Set(problems.map(x => x.elementId)), editable: !run });
@@ -46,8 +56,11 @@ function update() {
   $('name').textContent = model.name || 'Unnamed model';
   document.title = (doc.isChanged ? '• ' : '') + (model.name || 'Unnamed model');
   $('file-name').textContent = (file.name ?? 'not saved yet') + (doc.isChanged && file.name ? ' (changed)' : '');
-  for (const id of ['play', 'step', 'restart', 'edit', 'clock', 'progress']) $(id).hidden = !run;
+  for (const id of ['play', 'step', 'restart', 'edit', 'clock', 'progress', 'toggle-results']) $(id).hidden = !run;
   for (const id of ['run', 'palette']) $(id).hidden = run != null;
+  $('results').hidden = !run || !areResultsVisible;
+  $('toggle-results').textContent = areResultsVisible ? 'Hide results' : 'Show results';
+  $('toggle-results').setAttribute('aria-expanded', areResultsVisible);
   $('new').disabled = $('open').disabled = run != null;
   $('undo').disabled = run != null || doc.undoStack.length === 0;
   $('redo').disabled = run != null || doc.redoStack.length === 0;
@@ -106,6 +119,11 @@ async function changeRun() {
   const isCurrent = () => player === current && doc.text === text;
   try {
     await current.changeSettings(text);
+    if (player !== current) return;
+    const settings = getSettings(JSON.parse(text));
+    if (settings !== run.settings && run.results.measuredTime > 0) run.isChanged = true;
+    run.settings = settings;
+    showResults(run.results);
     if (!isCurrent()) return;
     showProblems([]);
     showMessage(null);
@@ -178,11 +196,15 @@ async function start() {
   try {
     const next = await post('/api/runs', text);
     if (text !== doc.text) return; // it was changed in the meantime
+    const wasEditing = !run;
     player?.close();
     canvas.clear();
-    run = next;
+    run = { ...next, settings: getSettings(doc.model), isChanged: false };
+    resultsPanel.start(run.results);
+    showResults(run.results);
     player = new Player(run, {
       onChange: states => { canvas.update(states); updatePlayer(); },
+      onResults: showResults,
       onError: e => { showMessage(e.message); updatePlayer(); }
     });
     player.speed = parseSpeed($('speed').value);
@@ -191,6 +213,7 @@ async function start() {
     render();
     renderProperties();
     update();
+    if (wasEditing) canvas.fit(); // there is less space because of the results
     player.play();
   } catch (e) {
     if (e.problems?.some(x => x.elementId) || problems.length > 0) {
@@ -236,6 +259,7 @@ $('run').onclick = $('restart').onclick = start;
 $('play').onclick = () => player.playing ? player.pause() : player.play();
 $('step').onclick = () => player.step();
 $('edit').onclick = stop;
+$('toggle-results').onclick = () => { areResultsVisible = !areResultsVisible; update(); canvas.fit(); };
 $('fit').onclick = () => canvas.fit();
 $('undo').onclick = () => changeHistory('undo');
 $('redo').onclick = () => changeHistory('redo');

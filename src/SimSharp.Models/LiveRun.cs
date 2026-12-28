@@ -26,10 +26,12 @@ namespace SimSharp.Models {
     public int Active { get; internal set; }
     /// <summary>The number of units of a machine that are broken.</summary>
     public int Broken { get; internal set; }
+    /// <summary>The number of entities that had to wait for too long at a machine or resource, and have left the model.</summary>
+    public int GaveUp { get; internal set; }
     /// <summary>The number of entities that a source has created, or that have reached an exit.</summary>
     public int Total { get; internal set; }
     /// <summary>
-    /// The first ones of those that wait. For a resource, these are the machines to repair.
+    /// The first ones of those that wait. For a resource, these are entities and machines to repair.
     /// </summary>
     public IReadOnlyList<LiveItem> WaitingItems { get; internal set; } = Array.Empty<LiveItem>();
     /// <summary>
@@ -67,7 +69,7 @@ namespace SimSharp.Models {
     /// <summary>Whether an exception was thrown. The run cannot continue afterwards.</summary>
     public bool HasFailed { get; private set; }
 
-    /// <summary>The state of all nodes and resources at the beginning, except for branches.</summary>
+    /// <summary>The state of all nodes and resources at the beginning, except for branches and those that release a resource.</summary>
     public IReadOnlyList<LiveState> InitialStates { get; }
 
     /// <param name="model">The model to simulate.</param>
@@ -79,6 +81,7 @@ namespace SimSharp.Models {
         if (x is SourceNode) ObserveSource(x.Id);
         else if (x is MachineNode) ObserveMachine(x.Id);
         else if (x is DelayNode) ObserveDelay(x.Id);
+        else if (x is SeizeNode) ObserveSeize(x.Id);
         else if (x is ExitNode) ObserveExit(x.Id);
       }
       changed.UnionWith(ids);
@@ -159,7 +162,9 @@ namespace SimSharp.Models {
       resource.Changed += (_, __) => changed.Add(id);
       Observe(id, state => {
         LiveItem[] GetItems(IEnumerable<Request> requests) => requests.Take(MaxItems)
-          .Select(x => new LiveItem { Name = ((MachineStatus)x.Owner.Subject).Name }).ToArray();
+          .Select(x => x.Owner.Subject is ModelEntity entity
+            ? new LiveItem { Id = entity.Id, Name = entity.Name }
+            : new LiveItem { Name = ((MachineStatus)x.Owner.Subject).Name }).ToArray();
         state.Active = resource.InUse;
         state.Waiting = resource.WaitingRequests.Count();
         state.ActiveItems = GetItems(resource.ActiveRequests);
@@ -180,6 +185,7 @@ namespace SimSharp.Models {
     private void ObserveMachine(string id) {
       var machine = Run.Machines[id];
       machine.Resource.Changed += (_, __) => changed.Add(id);
+      var getGaveUp = CountGaveUp(id);
       Observe(id, state => {
         // without the breakdowns
         var waiting = machine.Resource.WaitingRequests.Select(x => x.Owner.Subject).OfType<ModelEntity>().ToList();
@@ -188,12 +194,41 @@ namespace SimSharp.Models {
         state.Active = machine.Working;
         state.ActiveItems = GetItems(machine.Resource.ActiveRequests.Select(x => x.Owner.Subject).OfType<ModelEntity>());
         state.Broken = machine.Broken;
+        state.GaveUp = getGaveUp();
       });
     }
 
     private void ObserveDelay(string id) {
+      var entities = GetEntities(id);
+      Observe(id, state => {
+        state.Active = entities.Count;
+        state.ActiveItems = GetItems(entities.Values);
+      });
+    }
+
+    // Those that have obtained the resource continue immediately
+    private void ObserveSeize(string id) {
+      var entities = GetEntities(id);
+      var getGaveUp = CountGaveUp(id);
+      Observe(id, state => {
+        state.Waiting = entities.Count;
+        state.WaitingItems = GetItems(entities.Values);
+        state.GaveUp = getGaveUp();
+      });
+    }
+
+    private Func<int> CountGaveUp(string id) {
+      var count = 0;
+      Run.GetStep(id).Left += (_, __) => {
+        count++;
+        changed.Add(id);
+      };
+      return () => count;
+    }
+
+    // Those that are at a node, in the order of their arrival
+    private IReadOnlyDictionary<long, ModelEntity> GetEntities(string id) {
       var step = Run.GetStep(id);
-      // the numbers increase, i.e., the entities are in the order of their arrival
       var entities = new SortedDictionary<long, ModelEntity>();
       var numbers = new Dictionary<ModelEntity, long>();
       var last = 0L;
@@ -202,15 +237,14 @@ namespace SimSharp.Models {
         numbers.Add(entity, last);
         changed.Add(id);
       };
-      step.Exited += (entity, _) => {
+      void Remove(ModelEntity entity, FlowContext context) {
         entities.Remove(numbers[entity]);
         numbers.Remove(entity);
         changed.Add(id);
-      };
-      Observe(id, state => {
-        state.Active = entities.Count;
-        state.ActiveItems = GetItems(entities.Values);
-      });
+      }
+      step.Exited += Remove;
+      step.Left += Remove;
+      return entities;
     }
 
     private void ObserveExit(string id) {

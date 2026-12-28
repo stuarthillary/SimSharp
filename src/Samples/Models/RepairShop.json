@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "name": "Repair shop",
+  "description": "Devices occupy a bench until they are repaired. Urgent repairs interrupt others, and some have to be repeated. Customers leave if no bench becomes free in time.",
+  "timeUnit": "minutes",
+  "run": {
+    "seed": 42,
+    "duration": 144000,
+    "warmUp": 0
+  },
+  "resources": [
+    {
+      "id": "benches",
+      "name": "Benches",
+      "capacity": 6
+    },
+    {
+      "id": "technicians",
+      "name": "Technicians",
+      "capacity": 2
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "normal",
+      "name": "Normal devices",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 25
+      },
+      "entityName": "Device",
+      "priority": 1
+    },
+    {
+      "type": "source",
+      "id": "urgent",
+      "name": "Urgent devices",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 100
+      },
+      "entityName": "Urgent device",
+      "priority": 0
+    },
+    {
+      "type": "seize",
+      "id": "bench",
+      "name": "Wait for bench",
+      "resource": "benches",
+      "patience": {
+        "type": "uniform",
+        "min": 60,
+        "max": 180
+      }
+    },
+    {
+      "type": "delay",
+      "id": "inspection",
+      "name": "Inspection",
+      "duration": {
+        "type": "triangular",
+        "min": 2,
+        "mode": 6,
+        "max": 10
+      }
+    },
+    {
+      "type": "seize",
+      "id": "technician",
+      "name": "Wait for technician",
+      "resource": "technicians",
+      "interruptsOthers": true,
+      "whenInterrupted": "resume"
+    },
+    {
+      "type": "delay",
+      "id": "repair",
+      "name": "Repair",
+      "duration": {
+        "type": "exponential",
+        "mean": 30
+      }
+    },
+    {
+      "type": "release",
+      "id": "done",
+      "name": "Repair ends",
+      "resource": "technicians"
+    },
+    {
+      "type": "branch",
+      "id": "test",
+      "name": "Test",
+      "routing": "weighted"
+    },
+    {
+      "type": "release",
+      "id": "clear",
+      "name": "Clear bench",
+      "resource": "benches"
+    },
+    {
+      "type": "exit",
+      "id": "out",
+      "name": "Returned"
+    }
+  ],
+  "connections": [
+    {
+      "from": "normal",
+      "to": "bench"
+    },
+    {
+      "from": "urgent",
+      "to": "bench"
+    },
+    {
+      "from": "bench",
+      "to": "inspection"
+    },
+    {
+      "from": "inspection",
+      "to": "technician"
+    },
+    {
+      "from": "technician",
+      "to": "repair"
+    },
+    {
+      "from": "repair",
+      "to": "done"
+    },
+    {
+      "from": "done",
+      "to": "test"
+    },
+    {
+      "from": "test",
+      "to": "clear",
+      "weight": 9
+    },
+    {
+      "from": "test",
+      "to": "technician",
+      "weight": 1
+    },
+    {
+      "from": "clear",
+      "to": "out"
+    }
+  ],
+  "layout": {
+    "normal": {
+      "x": 80,
+      "y": 60
+    },
+    "urgent": {
+      "x": 80,
+      "y": 200
+    },
+    "bench": {
+      "x": 240,
+      "y": 120
+    },
+    "inspection": {
+      "x": 400,
+      "y": 120
+    },
+    "technician": {
+      "x": 560,
+      "y": 120
+    },
+    "repair": {
+      "x": 720,
+      "y": 120
+    },
+    "done": {
+      "x": 880,
+      "y": 120
+    },
+    "test": {
+      "x": 1040,
+      "y": 120
+    },
+    "clear": {
+      "x": 1200,
+      "y": 120
+    },
+    "out": {
+      "x": 1360,
+      "y": 120
+    },
+    "benches": {
+      "x": 400,
+      "y": 320
+    },
+    "technicians": {
+      "x": 720,
+      "y": 320
+    }
+  }
+}

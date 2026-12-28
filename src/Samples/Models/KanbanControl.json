@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "name": "Kanban control",
+  "description": "Each order takes a kanban from the stock. It returns after the product was replaced.",
+  "timeUnit": "minutes",
+  "run": {
+    "seed": 42,
+    "duration": 259200,
+    "warmUp": 0
+  },
+  "resources": [
+    {
+      "id": "kanban",
+      "name": "Kanban",
+      "capacity": 15
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "orders",
+      "name": "Orders",
+      "interarrival": {
+        "type": "exponential",
+        "mean": 3.33
+      },
+      "entityName": "Order"
+    },
+    {
+      "type": "seize",
+      "id": "take",
+      "name": "Take kanban",
+      "resource": "kanban"
+    },
+    {
+      "type": "machine",
+      "id": "production",
+      "name": "Production",
+      "processing": {
+        "type": "exponential",
+        "mean": 2.5
+      }
+    },
+    {
+      "type": "release",
+      "id": "return",
+      "name": "Return kanban",
+      "resource": "kanban"
+    },
+    {
+      "type": "exit",
+      "id": "replaced",
+      "name": "Replaced"
+    }
+  ],
+  "connections": [
+    {
+      "from": "orders",
+      "to": "take"
+    },
+    {
+      "from": "take",
+      "to": "production"
+    },
+    {
+      "from": "production",
+      "to": "return"
+    },
+    {
+      "from": "return",
+      "to": "replaced"
+    }
+  ],
+  "layout": {
+    "orders": {
+      "x": 80,
+      "y": 120
+    },
+    "take": {
+      "x": 240,
+      "y": 120
+    },
+    "production": {
+      "x": 400,
+      "y": 120
+    },
+    "return": {
+      "x": 560,
+      "y": 120
+    },
+    "replaced": {
+      "x": 720,
+      "y": 120
+    },
+    "kanban": {
+      "x": 400,
+      "y": 300
+    }
+  }
+}

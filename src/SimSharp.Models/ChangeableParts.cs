@@ -40,18 +40,8 @@ namespace SimSharp.Models {
   /// <summary>
   /// If the capacity is reduced, those that use the resource can finish, but nobody else obtains it until enough of them have.
   /// </summary>
-  internal sealed class ChangeableResource : Resource {
+  internal sealed class ChangeableResource : PreemptiveResource {
     public ChangeableResource(Simulation environment, int capacity) : base(environment, capacity) { }
-
-    public void SetCapacity(int capacity) {
-      Capacity = capacity;
-      TriggerRequest();
-    }
-  }
-
-  /// <inheritdoc cref="ChangeableResource"/>
-  internal sealed class ChangeablePreemptiveResource : PreemptiveResource {
-    public ChangeablePreemptiveResource(Simulation environment, int capacity) : base(environment, capacity) { }
 
     public void SetCapacity(int capacity) {
       Capacity = capacity;

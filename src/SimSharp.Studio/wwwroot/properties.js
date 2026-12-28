@@ -53,6 +53,21 @@ export function showProperties(root, doc, selection, select, isRunning) {
     }, group);
     if (current) for (const [name, title] of Object.entries(DURATIONS[current.type].fields)) number(title, current, name, { parent: group });
   };
+  const check = (label, isChecked, set, parent) => field(label, create('input', {
+    type: 'checkbox', checked: isChecked, onchange: e => { doc.edit(() => set(e.target.checked)); rebuild(); }
+  }), parent).parentElement.classList.add('check');
+  const resource = item => {
+    choice('Resource', { ...(!item.resource && { '': 'Choose…' }), ...Object.fromEntries(model.resources.map(x => [x.id, x.name || x.id])) },
+      item.resource ?? '', id => doc.edit(() => { if (id) item.resource = id; else delete item.resource; })).disabled = isRunning;
+  };
+  const patience = item => {
+    check('Leaves after waiting too long', item.patience != null, isChecked => {
+      if (isChecked) item.patience = createDuration('constant', 10); else delete item.patience;
+    });
+    if (item.patience) duration('Patience', item, 'patience');
+  };
+  const whenInterrupted = item => choice('Interrupted work', { resume: 'Continues afterwards', restart: 'Starts again' }, item.whenInterrupted,
+    value => doc.edit(() => { item.whenInterrupted = value; }));
   const button = (label, onclick) => isRunning || root.append(create('button', { textContent: label, className: 'remove', onclick }));
 
   const item = selection?.id && doc.find(selection.id), connection = model.connections[selection?.connection];
@@ -70,22 +85,26 @@ export function showProperties(root, doc, selection, select, isRunning) {
       case 'machine': {
         number('Capacity', item, 'capacity', { min: 1, integer: true });
         duration('Processing time', item, 'processing');
-        const box = create('input', {
-          type: 'checkbox', checked: item.breakdown != null,
-          onchange: e => { doc.edit(() => { if (e.target.checked) item.breakdown = createBreakdown(); else delete item.breakdown; }); rebuild(); }
-        });
-        field('Breaks down', box).parentElement.classList.add('check');
+        patience(item);
+        check('Breaks down', item.breakdown != null, isChecked => { if (isChecked) item.breakdown = createBreakdown(); else delete item.breakdown; });
         if (item.breakdown) {
           duration('Time to failure', item.breakdown, 'timeToFailure');
           duration('Repair time', item.breakdown, 'repairTime');
           choice('Repaired by', { '': 'Nobody, it recovers on its own', ...Object.fromEntries(model.resources.map(x => [x.id, x.name || x.id])) },
             item.breakdown.repairedBy ?? '', id => doc.edit(() => { if (id) item.breakdown.repairedBy = id; else delete item.breakdown.repairedBy; }));
-          choice('Interrupted work', { resume: 'Continues after the repair', restart: 'Starts again' }, item.breakdown.whenInterrupted,
-            value => doc.edit(() => { item.breakdown.whenInterrupted = value; }));
+          if (item.breakdown.repairedBy) check('Interrupts entities that hold it', item.breakdown.interruptsOthers, isChecked => { item.breakdown.interruptsOthers = isChecked; });
+          whenInterrupted(item.breakdown);
         }
         break;
       }
       case 'delay': duration('Duration', item, 'duration'); break;
+      case 'seize':
+        resource(item);
+        patience(item);
+        check('Interrupts less important entities', item.interruptsOthers, isChecked => { item.interruptsOthers = isChecked; });
+        whenInterrupted(item);
+        break;
+      case 'release': resource(item); break;
       case 'branch':
         choice('Way', { weighted: 'Random', roundRobin: 'In turns', leastBusy: 'Least busy' }, item.routing, value => doc.setRouting(item, value));
         if (item.routing === 'weighted')

@@ -27,14 +27,16 @@
   <button id="restart" hidden>Restart</button>
   <button id="edit" hidden>Back to editing</button>
   <label>Speed <select id="speed"></select></label>
+  <button id="toggle-results" aria-controls="results" aria-expanded="true" hidden>Hide results</button>
   <button id="fit" title="Show the whole model">Fit</button>
   <output id="clock"></output>
 </div>
 <progress id="progress" value="0" max="1" aria-label="Progress of the run"></progress>
 <div id="message" role="alert" hidden></div>
 <main>
-  <nav id="palette" aria-label="Elements"><p class="muted">Drag onto the canvas. Then drag from the circle of an element to the next one, or from a resource to the machine that it repairs.</p></nav>
+  <nav id="palette" aria-label="Elements"><p class="muted">Drag onto the canvas. Then drag from the circle of an element to the next one, or from a resource to where it is used.</p></nav>
   <svg id="canvas" role="img" aria-label="The model"></svg>
+  <section id="results" aria-label="Results" hidden></section>
   <aside>
     <section id="problems" aria-label="Problems" aria-live="polite"></section>
     <section id="properties" aria-label="Properties"></section>

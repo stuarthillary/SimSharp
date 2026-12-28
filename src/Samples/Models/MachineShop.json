@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "name": "Machine shop",
+  "description": "Machines break down and are repaired by a repairman, who does other jobs in the meantime. There is always enough material.",
+  "timeUnit": "minutes",
+  "run": {
+    "seed": 42,
+    "duration": 40320,
+    "warmUp": 0
+  },
+  "resources": [
+    {
+      "id": "repairman",
+      "name": "Repairman",
+      "capacity": 1
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "material",
+      "name": "Material",
+      "interarrival": {
+        "type": "constant",
+        "value": 1
+      },
+      "entityName": "Part"
+    },
+    {
+      "type": "machine",
+      "id": "machines",
+      "name": "Machines",
+      "capacity": 10,
+      "processing": {
+        "type": "normal",
+        "mean": 10,
+        "standardDeviation": 2
+      },
+      "breakdown": {
+        "timeToFailure": {
+          "type": "exponential",
+          "mean": 300
+        },
+        "repairTime": {
+          "type": "constant",
+          "value": 30
+        },
+        "repairedBy": "repairman",
+        "interruptsOthers": true,
+        "whenInterrupted": "resume"
+      }
+    },
+    {
+      "type": "exit",
+      "id": "made",
+      "name": "Parts made"
+    },
+    {
+      "type": "source",
+      "id": "jobs",
+      "name": "Other jobs",
+      "interarrival": {
+        "type": "constant",
+        "value": 30
+      },
+      "entityName": "Job",
+      "priority": 2
+    },
+    {
+      "type": "seize",
+      "id": "start",
+      "name": "Wait for repairman",
+      "resource": "repairman"
+    },
+    {
+      "type": "delay",
+      "id": "job",
+      "name": "Other job",
+      "duration": {
+        "type": "constant",
+        "value": 30
+      }
+    },
+    {
+      "type": "release",
+      "id": "end",
+      "name": "Job ends",
+      "resource": "repairman"
+    },
+    {
+      "type": "exit",
+      "id": "jobsDone",
+      "name": "Jobs done"
+    }
+  ],
+  "connections": [
+    {
+      "from": "material",
+      "to": "machines"
+    },
+    {
+      "from": "machines",
+      "to": "made"
+    },
+    {
+      "from": "jobs",
+      "to": "start"
+    },
+    {
+      "from": "start",
+      "to": "job"
+    },
+    {
+      "from": "job",
+      "to": "end"
+    },
+    {
+      "from": "end",
+      "to": "jobsDone"
+    }
+  ],
+  "layout": {
+    "material": {
+      "x": 80,
+      "y": 120
+    },
+    "machines": {
+      "x": 240,
+      "y": 120
+    },
+    "made": {
+      "x": 400,
+      "y": 120
+    },
+    "repairman": {
+      "x": 240,
+      "y": 280
+    },
+    "jobs": {
+      "x": 80,
+      "y": 440
+    },
+    "start": {
+      "x": 240,
+      "y": 440
+    },
+    "job": {
+      "x": 400,
+      "y": 440
+    },
+    "end": {
+      "x": 560,
+      "y": 440
+    },
+    "jobsDone": {
+      "x": 720,
+      "y": 440
+    }
+  }
+}

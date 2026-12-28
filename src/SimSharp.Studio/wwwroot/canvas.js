@@ -1,5 +1,5 @@
 // Draws a model and the states of its elements during a run. It neither knows about time nor changes the model.
-import { DURATIONS } from './document.js';
+import { DURATIONS, TYPES } from './document.js';
 
 const WIDTH = 120, HEIGHT = 64, GAP = 24, MOVE_MS = 300;
 const MAX_ACTIVE = 4, PER_ROW = 5;
@@ -71,7 +71,7 @@ export class Canvas {
     this.elements.clear();
     this.drawing.replaceChildren();
     for (const x of model.nodes) {
-      const from = model.layout[x.breakdown?.repairedBy], to = model.layout[x.id];
+      const from = model.layout[x.resource ?? x.breakdown?.repairedBy], to = model.layout[x.id];
       if (from) this.drawing.append(svg('line', { class: 'repair', x1: from.x, y1: from.y, x2: to.x, y2: to.y }));
     }
     model.connections.forEach((x, i) => this.drawConnection(x, i, selection?.connection === i));
@@ -122,7 +122,7 @@ export class Canvas {
     const more = svg('text', { x: x + WIDTH / 2 - 6, y: y + 4 });
     const waiting = svg('text', { x, y: y + HEIGHT / 2 + (type === 'resource' ? 16 : 14 + 2 * GAP + 6), class: 'muted' });
     g.append(svg('title', {}, name), box, svg('text', { x, y: y - 16, class: 'title' }, shorten(name, 16)), status, more, waiting);
-    if (this.states.size === 0) g.append(svg('text', { x, y: y + 5, class: 'muted kind' }, type));
+    if (this.states.size === 0) g.append(svg('text', { x, y: y + 5, class: 'muted kind' }, TYPES[type].label.toLowerCase()));
     if (hasProblem) g.append(svg('text', { x: x - WIDTH / 2 + 10, y: y - 16, class: 'warning' }, '⚠'));
     if (editable && type !== 'exit') g.append(svg('circle', { class: 'port', 'data-port': item.id, cx: x + WIDTH / 2, cy: y, r: 7 }));
     this.drawing.append(g);
@@ -137,6 +137,8 @@ export class Canvas {
       case 'source': return 'every ' + duration(item.interarrival);
       case 'machine': return duration(item.processing) + units;
       case 'delay': return duration(item.duration);
+      case 'seize':
+      case 'release': return shorten(this.model.resources.find(x => x.id === item.resource)?.name || item.resource || 'no resource', 16);
       case 'branch': return ROUTING[item.routing];
       case 'exit': return '';
       default: return item.capacity + ' available';
@@ -177,7 +179,7 @@ export class Canvas {
     const targets = new Map();
     for (const state of this.states.values()) {
       const { type } = this.elements.get(state.id), { x, y } = layout[state.id];
-      if (type !== 'machine' && type !== 'delay') continue;
+      if (type !== 'machine' && type !== 'delay' && type !== 'seize') continue;
       const active = state.activeItems.slice(0, MAX_ACTIVE);
       active.forEach((item, i) => targets.set(item.id, { x: x + (i - (active.length - 1) / 2) * GAP, y, name: item.name }));
       state.waitingItems.forEach((item, i) => targets.set(item.id, {
@@ -214,14 +216,19 @@ export class Canvas {
   }
 
   showStatus(state, { type, item, box, status, more, waiting }) {
-    const names = items => items.map(x => x.name).join(', ');
+    const names = items => items.slice(0, 3).map(x => x.name).join(', ') + (items.length > 3 ? ', …' : '');
+    const gaveUp = state.gaveUp > 0 && state.gaveUp + ' gave up';
     switch (type) {
       case 'source': status.textContent = state.total + ' created'; break;
       case 'exit': status.textContent = state.total + ' completed'; break;
       case 'delay': status.textContent = state.active + ' on the way'; break;
+      case 'seize':
+        status.textContent = state.waiting > 0 ? state.waiting + ' waiting' : 'nobody waits';
+        waiting.textContent = gaveUp || '';
+        break;
       case 'resource':
         status.textContent = `${state.active} of ${item.capacity} busy`;
-        waiting.textContent = [state.active > 0 && 'at ' + names(state.activeItems), state.waiting > 0 && names(state.waitingItems) + ' waiting'].filter(Boolean).join(', ');
+        waiting.textContent = [state.active > 0 && 'for ' + names(state.activeItems), state.waiting > 0 && names(state.waitingItems) + ' waiting'].filter(Boolean).join('; ');
         break;
       case 'machine': {
         // there may be more than the capacity after that was reduced
@@ -229,7 +236,7 @@ export class Canvas {
         const parts = [state.broken > 0 && (isSingle ? 'broken' : state.broken + ' broken'),
           state.active > 0 && (isSingle ? 'working' : state.active + ' working')].filter(Boolean);
         status.textContent = parts.join(', ') || 'idle';
-        waiting.textContent = state.waiting > state.waitingItems.length ? state.waiting + ' waiting' : '';
+        waiting.textContent = [state.waiting > state.waitingItems.length && state.waiting + ' waiting', gaveUp].filter(Boolean).join(', ');
       }
     }
     if (type === 'machine' || type === 'delay') more.textContent = state.active > MAX_ACTIVE ? '…' : '';

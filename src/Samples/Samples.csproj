@@ -10,8 +10,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SimSharp\SimSharp.csproj" />
+    <ProjectReference Include="..\SimSharp.Models\SimSharp.Models.csproj" />
     <ProjectReference Include="..\SimSharp.Processes\SimSharp.Processes.csproj" />
     <ProjectReference Include="..\SimSharp.Visualization\SimSharp.Visualization.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Models\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

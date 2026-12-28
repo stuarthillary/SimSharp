@@ -1,0 +1,639 @@
+#region License Information
+/*
+ * This file is part of SimSharp which is licensed under the MIT license.
+ * See the LICENSE file in the project root for more information.
+ */
+#endregion
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using SimSharp.Models;
+using SimSharp.Processes;
+using Xunit;
+using static SimSharp.Distributions;
+
+namespace SimSharp.Tests {
+  public class ModelTest {
+    private static string WorkshopFile => Path.Combine(AppContext.BaseDirectory, "Models", "Workshop.json");
+
+    private static ConstantDuration Constant(double value) => new ConstantDuration { Value = value };
+    private static Connection Connect(string from, string to, double? weight = null) => new Connection { From = from, To = to, Weight = weight };
+
+    // Source "in" -> the given nodes in a row -> exit "out"
+    private static SimulationModel CreateLine(double interarrival, int count, params ModelNode[] nodes) {
+      var model = new SimulationModel { Run = { Duration = 1000 } };
+      model.Nodes.Add(new SourceNode { Id = "in", Interarrival = Constant(interarrival), MaxCount = count });
+      model.Nodes.AddRange(nodes);
+      model.Nodes.Add(new ExitNode { Id = "out" });
+      for (var i = 1; i < model.Nodes.Count; i++) model.Connections.Add(Connect(model.Nodes[i - 1].Id, model.Nodes[i].Id));
+      return model;
+    }
+
+    private static List<string> LogExits(ModelRun run, params string[] nodes) {
+      var log = new List<string>();
+      foreach (var id in nodes) run.GetStep(id).Exited += (entity, _) => log.Add(run.Environment.NowD + ":" + entity + ":" + id);
+      return log;
+    }
+
+    private static string GetProblems(SimulationModel model) => string.Join("\n", ModelValidator.Validate(model));
+
+    #region Simulation
+    private class Part { public bool IsDone; }
+
+    [Fact]
+    public void WorkshopIsIdenticalToAHandwrittenModel() {
+      TimeSpan Minutes(double x) => TimeSpan.FromMinutes(x);
+      var env = new Simulation(42, Minutes(1)) { ThrowOnUnhandledFailure = true };
+      var expected = new List<double>();
+      var technician = new Resource(env) { Utilization = new TimeSeriesMonitor(env, 0), WaitingTime = new SampleMonitor() };
+      var mill = new PreemptiveResource(env) { QueueLength = new TimeSeriesMonitor(env, 0) };
+      var polisher = new PreemptiveResource(env, 2) { QueueLength = new TimeSeriesMonitor(env, 0) };
+      var time = new SampleMonitor();
+      var wip = new TimeSeriesMonitor(env, 0);
+      var isDone = new EmpiricalNonUniform<bool>(new[] { true, false }, new[] { 9.0, 1.0 });
+
+      void BreakDown(PreemptiveResource machine, IDistribution<TimeSpan> timeToFailure, IDistribution<TimeSpan> repairTime) {
+        new Flow<string>().RepeatWhile(_ => true, x => x
+          .Delay(timeToFailure)
+          .Attach(machine, _ => -1, preempt: true)
+          .Attach(technician).Delay(repairTime).Detach(technician)
+          .Detach(machine)).Start(env, "breakdown");
+      }
+      BreakDown(mill, EXP(Minutes(600)), LNORM2(Minutes(45), Minutes(30)));
+      var polisherFailure = EXP(Minutes(900));
+      for (var i = 0; i < 2; i++) BreakDown(polisher, polisherFailure, EXP(Minutes(60)));
+      new Flow<Part> { WIP = wip }
+        .Attach(mill, whenPreempted: PreemptionPolicy.Resume).Delay(TRI(Minutes(4), Minutes(11), Minutes(6))).Detach(mill)
+        .Delay(Minutes(3))
+        .RepeatWhile(x => !x.IsDone, x => x
+          .Attach(polisher, whenPreempted: PreemptionPolicy.Restart).Delay(UNIF(Minutes(8), Minutes(16))).Detach(polisher)
+          .Do(part => part.IsDone = env.Rand(isDone)))
+        .Do((_, context) => {
+          expected.Add(env.NowD);
+          time.Add(env.ToDouble(env.NowT - context.StartTime));
+        })
+        .Create(env, EXP(Minutes(10)), () => new Part());
+      var monitors = new IMonitor[] { technician.Utilization, technician.WaitingTime, mill.QueueLength, polisher.QueueLength, time, wip };
+      foreach (var x in monitors) x.Active = false;
+      env.Run(Minutes(5000));
+      foreach (var x in monitors) x.Active = true;
+      env.Run(Minutes(100000));
+
+      var run = ModelRun.Create(SimulationModel.Load(WorkshopFile));
+      var actual = new List<double>();
+      run.GetStep("done").Exited += (_, __) => actual.Add(run.Environment.NowD);
+      run.Run();
+
+      Assert.True(expected.Count > 9000);
+      Assert.Equal(expected, actual);
+      Assert.Equal(env.NowT, run.Environment.NowT);
+      Assert.Equal(monitors.Cast<INumericMonitor>().Select(x => x.Mean), new INumericMonitor[] {
+        (INumericMonitor)run.Resources["technician"].Utilization, (INumericMonitor)run.Resources["technician"].WaitingTime,
+        run.Machines["mill"].QueueLength, run.Machines["polisher"].QueueLength, run.TimeInSystem, run.WIP
+      }.Select(x => x.Mean));
+    }
+
+    [Theory]
+    [InlineData(InterruptedWork.Resume, 25)]
+    [InlineData(InterruptedWork.Restart, 32)]
+    public void BrokenMachineWaitsForTheResource(InterruptedWork whenInterrupted, double end) {
+      // Both machines break down at 12, the second one is repaired from 17 to 22
+      Breakdown CreateBreakdown() => new Breakdown {
+        TimeToFailure = Constant(12), RepairTime = Constant(5), RepairedBy = "technician", WhenInterrupted = whenInterrupted
+      };
+      var model = CreateLine(5, 1, new MachineNode { Id = "b", Processing = Constant(10), Breakdown = CreateBreakdown() });
+      model.Nodes.Insert(0, new MachineNode { Id = "a", Processing = Constant(1), Breakdown = CreateBreakdown() });
+      model.Connections.Add(Connect("a", "out"));
+      model.Resources.Add(new ModelResource { Id = "technician" });
+      model.Run.Duration = 33;
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "b");
+      run.Run();
+
+      Assert.Equal(new[] { end + ":in 1:b" }, log);
+      Assert.Equal(10, run.Machines["b"].OutageTime.Mean);
+      Assert.Equal(0, run.Machines["a"].Utilization.Max); // it was only broken
+      Assert.Equal(1 / 33.0 * 10, run.Machines["b"].Downtime.Mean, 10);
+      // without the time during which it was broken
+      Assert.Equal((end - 5 - 10) / 33, run.Machines["b"].Utilization.Mean, 10);
+      Assert.Equal(5, run.Resources["technician"].WaitingTime.Max);
+    }
+
+    [Fact]
+    public void UnitsOfAMachineBreakDownSeparately() {
+      var model = CreateLine(1, 2, new MachineNode {
+        Id = "m", Capacity = 2, Processing = Constant(10),
+        Breakdown = new Breakdown { TimeToFailure = Constant(5), RepairTime = Constant(4) }
+      });
+      model.Run.Duration = 8;
+      var run = ModelRun.Create(model);
+      run.Run();
+      Assert.Equal(2, run.Machines["m"].Broken);
+      Assert.Equal(0, run.Machines["m"].Working);
+      Assert.Equal(2, run.Machines["m"].QueueLength.Current);
+    }
+
+    [Theory]
+    [InlineData(BranchRouting.RoundRobin, "a b a b")]
+    [InlineData(BranchRouting.LeastBusy, "a b b b")]
+    [InlineData(BranchRouting.Weighted, "b b b b")]
+    public void BranchesChooseTheNextNode(BranchRouting routing, string expected) {
+      var model = CreateLine(2, 4, new BranchNode { Id = "branch", Routing = routing }, new DelayNode { Id = "a", Duration = Constant(20) });
+      model.Nodes.Add(new DelayNode { Id = "b", Duration = Constant(1) });
+      model.Connections.Add(Connect("branch", "b"));
+      model.Connections.Add(Connect("b", "out"));
+      if (routing == BranchRouting.Weighted) model.Connections[1].Weight = 0;
+      var run = ModelRun.Create(model);
+      var log = new List<string>();
+      run.GetStep("a").Entered += (_, __) => log.Add("a");
+      run.GetStep("b").Entered += (_, __) => log.Add("b");
+      run.Run();
+      Assert.Equal(expected, string.Join(" ", log));
+      Assert.Equal(4, run.TimeInSystem.Count);
+    }
+
+    [Fact]
+    public void ImportantEntitiesAreProcessedFirst() {
+      var model = CreateLine(1, 3, new MachineNode { Id = "m", Processing = Constant(10) });
+      model.Nodes.Add(new SourceNode { Id = "urgent", Interarrival = Constant(5), MaxCount = 1, Priority = 0, EntityName = "Urgent" });
+      model.Connections.Add(Connect("urgent", "m"));
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "m");
+      run.Run();
+      Assert.Equal(new[] { "11:in 1:m", "21:Urgent 1:m", "31:in 2:m", "41:in 3:m" }, log);
+    }
+
+    [Fact]
+    public void WarmUpIsNotIncludedInTheResults() {
+      var model = CreateLine(10, 10, new DelayNode { Id = "d", Duration = Constant(5) });
+      model.TimeUnit = ModelTimeUnit.Hours;
+      model.Run.WarmUp = 50;
+      model.Run.Duration = 60;
+      var run = ModelRun.Create(model);
+      run.Run();
+      Assert.Equal(TimeSpan.FromHours(110), run.Environment.Now - run.Environment.StartDate);
+      Assert.Equal(6, run.TimeInSystem.Count); // 55, 65, ..., 105
+      Assert.Equal(5, run.TimeInSystem.Mean, 10);
+      Assert.Equal(0.5, run.WIP.Mean, 10);
+      Assert.Throws<InvalidOperationException>(() => run.Run());
+    }
+
+    [Fact]
+    public void RunsAreIndependentOfEachOther() {
+      var model = SimulationModel.Load(WorkshopFile);
+      double Simulate(int? seed) {
+        var run = ModelRun.Create(model, seed);
+        run.Run();
+        return run.TimeInSystem.Mean;
+      }
+      var first = Simulate(null);
+      Assert.NotEqual(first, Simulate(43));
+      Assert.Equal(first, Simulate(null));
+    }
+    #endregion
+
+    #region Live
+    // The times at which entities have left and all results
+    private static List<string> Simulate(ModelRun run, Action simulate) {
+      var log = LogExits(run, "done");
+      simulate();
+      Assert.True(run.IsFinished);
+      Assert.True(log.Count > 9000);
+      foreach (var x in run.Machines.Values)
+        log.AddRange(new INumericMonitor[] { x.Utilization, x.Downtime, x.QueueLength, x.OutageTime }.Select(m => Math.Round(m.Mean, 9) + " " + m.Max));
+      log.Add(run.TimeInSystem.Count + " " + run.TimeInSystem.Mean + " " + Math.Round(run.WIP.Mean, 9) + " " + run.Now);
+      return log;
+    }
+
+    [Fact]
+    public void ResultsDoNotDependOnHowTheRunIsDivided() {
+      var model = SimulationModel.Load(WorkshopFile);
+      var run = ModelRun.Create(model);
+      var expected = Simulate(run, run.Run);
+
+      var sliced = ModelRun.Create(model);
+      var random = new Random(1);
+      Assert.Equal(expected, Simulate(sliced, () => {
+        while (!sliced.IsFinished) {
+          if (random.Next(3) > 0) sliced.AdvanceToNextEvents();
+          else sliced.AdvanceTo(sliced.Now + random.NextDouble() * 20);
+        }
+      }));
+
+      var live = new LiveRun(model);
+      Assert.Equal(expected, Simulate(live.Run, () => {
+        while (!live.Run.IsFinished) {
+          if (random.Next(3) > 0) live.Step();
+          else live.AdvanceTo(live.Run.Now + random.NextDouble() * 200);
+        }
+      }));
+
+      var unchanged = ModelRun.Create(model);
+      Assert.Equal(expected, Simulate(unchanged, () => {
+        while (!unchanged.IsFinished) {
+          unchanged.AdvanceTo(unchanged.Now + random.NextDouble() * 200);
+          unchanged.ChangeSettings(model);
+        }
+      }));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EventsAtTheEndOfTheWarmUpBelongToTheResults(bool isStepwise) {
+      // entities leave at 10, 20, ..., the one at the end of the run is not included
+      var model = CreateLine(10, 10, new DelayNode { Id = "d", Duration = Constant(0) });
+      model.Run.WarmUp = 20;
+      model.Run.Duration = 30;
+      var run = ModelRun.Create(model);
+      while (!run.IsFinished) if (isStepwise) run.AdvanceToNextEvents(); else run.AdvanceTo(run.Now + 5);
+      Assert.Equal(3, run.TimeInSystem.Count);
+      Assert.Equal(50, run.Now);
+      run.AdvanceToNextEvents();
+      run.AdvanceTo(100);
+      Assert.Equal(50, run.Now);
+    }
+
+    [Fact]
+    public void StepsShowEveryChange() {
+      var model = CreateLine(4, 2, new MachineNode {
+        Id = "m", Name = "Mill", Processing = Constant(10),
+        Breakdown = new Breakdown { TimeToFailure = Constant(12), RepairTime = Constant(5), RepairedBy = "technician" }
+      }, new DelayNode { Id = "d", Duration = Constant(1) });
+      model.Resources.Add(new ModelResource { Id = "technician" });
+      model.Run.Duration = 28;
+      var live = new LiveRun(model);
+      Assert.Equal(new[] { "technician", "in", "m", "d", "out" }, live.InitialStates.Select(x => x.Id));
+
+      string Join(IEnumerable<LiveItem> items) => string.Join("+", items.Select(x => x.Id ?? x.Name));
+      var log = new List<string>();
+      while (!live.Run.IsFinished) {
+        var changes = live.Step();
+        Assert.True(changes.Select(x => x.Time).Distinct().Count() <= 1);
+        log.Add(live.Run.Now + ": " + string.Join(", ", changes.Select(x => $"{x.Id} {x.Total} {Join(x.WaitingItems)}|{Join(x.ActiveItems)}{(x.Broken > 0 ? " broken" : "")}")));
+      }
+      Assert.Equal(new[] {
+        "4: in 1 |, m 0 |in/1",
+        "8: in 2 |, m 0 in/2|in/1",
+        "12: technician 0 |Mill, m 0 in/1+in/2| broken",
+        "17: technician 0 |, m 0 in/2|in/1",
+        "19: m 0 |in/2, d 0 |in/1",
+        "20: d 0 |, out 1 |in/1",
+        "28: "
+      }, log);
+    }
+
+    [Fact]
+    public void SlicesContainAllChangesUntilTheirEnd() {
+      var model = CreateLine(4, 20, new DelayNode { Id = "d", Duration = Constant(100) });
+      var live = new LiveRun(model);
+      Assert.Empty(live.AdvanceTo(1e-12)); // less than a tick
+      Assert.Empty(live.AdvanceTo(4));
+      Assert.Equal(4, live.Run.Now);
+      Assert.Equal(new[] { 4.0, 4, 8, 8 }, live.AdvanceTo(9).Select(x => x.Time));
+      Assert.Equal(9, live.Run.Now);
+      var last = live.AdvanceTo(81).Last();
+      Assert.Equal(20, last.Active);
+      Assert.Equal(LiveRun.MaxItems, last.ActiveItems.Count);
+      Assert.Equal("in/1", last.ActiveItems[0].Id);
+
+      // source and delay change at the same time, which is a single step
+      Assert.Equal(new[] { 4.0, 4, 8, 8, 12, 12 }, new LiveRun(model).Step(3).Select(x => x.Time));
+      Assert.Throws<ArgumentOutOfRangeException>(() => live.Step(0));
+      while (!live.Run.IsFinished) live.AdvanceTo(double.PositiveInfinity);
+      Assert.Empty(live.Step());
+    }
+    #endregion
+
+    #region Changes during a run
+    private static List<string> Simulate(SimulationModel model, string node, params (double Time, Action Change)[] changes) {
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, node);
+      foreach (var x in changes) {
+        run.AdvanceTo(x.Time);
+        x.Change();
+        run.ChangeSettings(model);
+      }
+      run.AdvanceTo(double.PositiveInfinity);
+      return log.Select(x => x.Substring(0, x.IndexOf(':'))).ToList();
+    }
+
+    [Fact]
+    public void ChangedDurationsApplyToTheNextEntity() {
+      var machine = new MachineNode { Id = "m", Processing = Constant(4) };
+      Assert.Equal(new[] { "14", "21", "31" }, Simulate(CreateLine(10, 3, machine), "m", (12, () => machine.Processing = Constant(1))));
+      var delay = new DelayNode { Id = "d", Duration = Constant(4) };
+      Assert.Equal(new[] { "14", "21", "31" }, Simulate(CreateLine(10, 3, delay), "d", (12, () => delay.Duration = new ConstantDuration { Value = 1 })));
+    }
+
+    [Fact]
+    public void ChangedCapacitiesDoNotInterruptAnybody() {
+      var machine = new MachineNode { Id = "m", Processing = Constant(10) };
+      Assert.Equal(new[] { "11", "15", "15", "21" }, Simulate(CreateLine(1, 4, machine), "m", (5, () => machine.Capacity = 3)));
+      machine.Capacity = 1;
+      Assert.Equal(new[] { "11", "15", "15", "25" }, Simulate(CreateLine(1, 4, machine), "m", (5, () => machine.Capacity = 3), (6, () => machine.Capacity = 1)));
+
+      // The breakdown at 12 has to wait until 21, because there are more entities than units
+      machine = new MachineNode { Id = "m", Capacity = 2, Processing = Constant(20), Breakdown = new Breakdown { TimeToFailure = Constant(12), RepairTime = Constant(5) } };
+      Assert.Equal(new[] { "21", "27" }, Simulate(CreateLine(1, 2, machine), "m", (5, () => machine.Capacity = 1)));
+    }
+
+    [Fact]
+    public void MoreTechniciansRepairMoreMachines() {
+      var model = CreateLine(1, 2, new MachineNode {
+        Id = "m", Capacity = 2, Processing = Constant(10),
+        Breakdown = new Breakdown { TimeToFailure = Constant(5), RepairTime = Constant(6), RepairedBy = "technician" }
+      });
+      model.Resources.Add(new ModelResource { Id = "technician" });
+      model.Run.Duration = 14;
+      var run = ModelRun.Create(model);
+      run.AdvanceTo(7);
+      Assert.Single(run.Resources["technician"].WaitingRequests);
+      model.Resources[0].Capacity = 2;
+      run.ChangeSettings(model);
+      Assert.Empty(run.Resources["technician"].WaitingRequests);
+      run.AdvanceTo(12);
+      Assert.Equal(1, run.Machines["m"].Broken);
+      run.AdvanceTo(13.5);
+      Assert.Equal(0, run.Machines["m"].Broken);
+    }
+
+    [Fact]
+    public void BreakdownsCanBeChanged() {
+      var breakdown = new Breakdown { TimeToFailure = Constant(500), RepairTime = Constant(2) };
+      var machine = new MachineNode { Id = "m", Name = "Mill", Processing = Constant(1), Breakdown = breakdown };
+      var model = CreateLine(1000, 1, machine);
+      model.Resources.Add(new ModelResource { Id = "technician" });
+      var run = ModelRun.Create(model);
+      var log = new List<string>();
+      run.Machines["m"].Resource.Changed += (_, x) => {
+        if (x.List == StateList.Active) log.Add((run.Machines["m"].Broken > 0 ? "broken " : "repaired ") + run.Now);
+      };
+      void Change(double time, Action change) {
+        run.AdvanceTo(time);
+        change();
+        run.ChangeSettings(model);
+      }
+      Change(10, () => breakdown.TimeToFailure = Constant(5)); // does not wait until 500
+      Change(23, () => machine.Breakdown = null); // the repair is completed
+      Change(40, () => machine.Breakdown = breakdown);
+      Change(46, () => { breakdown.RepairedBy = "technician"; breakdown.RepairTime = Constant(3); machine.Name = "Drill"; });
+      run.AdvanceTo(53);
+      Assert.Equal(1, run.Resources["technician"].InUse);
+      Assert.Equal("Drill", run.Machines["m"].Name);
+      run.AdvanceTo(56);
+      Assert.Equal(new[] { "broken 15", "repaired 17", "broken 22", "repaired 24", "broken 45", "repaired 47", "broken 52", "repaired 55" }, log);
+    }
+
+    [Fact]
+    public void MachineBreaksDownOnceIfBreakdownsAreSwitchedOffAndOn() {
+      var breakdown = new Breakdown { TimeToFailure = Constant(5), RepairTime = Constant(20) };
+      var machine = new MachineNode { Id = "m", Processing = Constant(1), Breakdown = breakdown };
+      var model = CreateLine(1000, 1, machine);
+      var run = ModelRun.Create(model);
+      run.AdvanceTo(6);
+      foreach (var x in new[] { null, breakdown, null, breakdown }) {
+        machine.Breakdown = x;
+        run.ChangeSettings(model);
+      }
+      run.AdvanceTo(24); // it is repaired at 25, and a second unit would have failed at 11
+      Assert.Empty(run.Machines["m"].Resource.WaitingRequests);
+      run.AdvanceTo(29);
+      Assert.Equal(0, run.Machines["m"].Broken);
+      run.AdvanceTo(31);
+      Assert.Equal(1, run.Machines["m"].Broken);
+    }
+
+    [Fact]
+    public void InterruptedWorkCanBeChanged() {
+      // at 12, the entity has been processed for 2 (since 10), and at 26 for 6 (since 20), the repairs end at 14 and 28
+      var machine = new MachineNode {
+        Id = "m", Processing = Constant(8), Breakdown = new Breakdown { TimeToFailure = Constant(12), RepairTime = Constant(2) }
+      };
+      Assert.Equal(new[] { "20", "36" }, Simulate(CreateLine(10, 2, machine), "m", (15, () => machine.Breakdown.WhenInterrupted = InterruptedWork.Restart)));
+    }
+
+    [Fact]
+    public void SourcesCanBeChanged() {
+      var model = CreateLine(100, 2, new DelayNode { Id = "d", Duration = Constant(0) });
+      var source = (SourceNode)model.Nodes[0];
+      var run = ModelRun.Create(model);
+      var log = LogExits(run, "d");
+      void Change(double time, Action change) {
+        run.AdvanceTo(time);
+        change();
+        run.ChangeSettings(model);
+      }
+      Change(5, () => source.Interarrival = Constant(10)); // does not wait until 100
+      Change(18, () => source.EntityName = "Part"); // does not start again
+      Change(40, () => source.MaxCount = 4); // it was finished
+      Change(55, () => source.MaxCount = 3);
+      Change(56, () => source.MaxCount = 4);
+      Change(62, () => source.MaxCount = 1);
+      run.Run();
+      Assert.Equal(new[] { "15:in 1:d", "25:Part 2:d", "50:Part 3:d", "60:Part 4:d" }, log);
+    }
+
+    [Fact]
+    public void BranchesCanBeChanged() {
+      var branch = new BranchNode { Id = "branch" };
+      var model = CreateLine(1, 9, branch, new DelayNode { Id = "a", Duration = Constant(1) });
+      model.Nodes.Add(new DelayNode { Id = "b", Duration = Constant(1) });
+      model.Connections.Add(Connect("branch", "b", 0));
+      model.Connections.Add(Connect("b", "out"));
+      var run = ModelRun.Create(model);
+      var log = "";
+      run.GetStep("a").Entered += (_, __) => log += "a";
+      run.GetStep("b").Entered += (_, __) => log += "b";
+      run.AdvanceTo(2.5);
+      model.Connections[1].Weight = 0;
+      model.Connections[3].Weight = 1;
+      run.ChangeSettings(model);
+      run.AdvanceTo(4.5);
+      model.Connections[1].Weight = model.Connections[3].Weight = null;
+      branch.Routing = BranchRouting.RoundRobin;
+      for (var time = 4.5; time < 10; time++) {
+        run.AdvanceTo(time);
+        run.ChangeSettings(model); // the order continues
+      }
+      Assert.Equal("aabbababa", log);
+    }
+
+    [Fact]
+    public void TheEndCanBeChanged() {
+      var model = CreateLine(10, 100, new DelayNode { Id = "d", Duration = Constant(1) });
+      model.Run.Duration = 35;
+      var run = ModelRun.Create(model);
+      run.Run();
+      Assert.Equal(3, run.TimeInSystem.Count);
+      model.Run.Duration = 55;
+      run.ChangeSettings(model);
+      Assert.False(run.IsFinished);
+      run.AdvanceTo(45);
+      Assert.Equal(4, run.TimeInSystem.Count);
+      model.Run.Duration = 20;
+      run.ChangeSettings(model);
+      Assert.True(run.IsFinished);
+      Assert.Equal(45, run.End);
+    }
+
+    public static TheoryData<string, Action<SimulationModel>> FixedSettings => new TheoryData<string, Action<SimulationModel>> {
+      { "mill: The capacity", x => ((MachineNode)x.Nodes[1]).Capacity = 0 },
+      { "during a run", x => x.TimeUnit = ModelTimeUnit.Hours },
+      { "during a run", x => x.Run.Seed++ },
+      { "during a run", x => x.Run.WarmUp++ },
+      { "during a run", x => x.Resources.Add(new ModelResource { Id = "other" }) },
+      { "during a run", x => x.Connections[1].To = "polisher" },
+      { "during a run", x => x.Nodes[2] = new MachineNode { Id = "transport", Processing = Constant(1) } },
+    };
+
+    [Theory]
+    [MemberData(nameof(FixedSettings), DisableDiscoveryEnumeration = true)]
+    public void RejectedChangesDoNotAffectTheRun(string expected, Action<SimulationModel> change) {
+      var run = ModelRun.Create(SimulationModel.Load(WorkshopFile));
+      var other = ModelRun.Create(SimulationModel.Load(WorkshopFile));
+      run.AdvanceTo(6000);
+      var model = SimulationModel.Load(WorkshopFile);
+      ((SourceNode)model.Nodes[0]).Interarrival = Constant(1);
+      change(model);
+      Assert.Contains(expected, Assert.Throws<ModelValidationException>(() => run.ChangeSettings(model)).Message);
+      run.AdvanceTo(20000);
+      other.AdvanceTo(20000);
+      Assert.Equal(other.TimeInSystem.Mean, run.TimeInSystem.Mean);
+      Assert.Equal(other.TimeInSystem.Count, run.TimeInSystem.Count);
+    }
+
+    [Fact]
+    public void LiveRunShowsTheStatesAfterAChange() {
+      var machine = new MachineNode { Id = "m", Processing = Constant(10) };
+      var model = CreateLine(1, 3, machine);
+      var live = new LiveRun(model);
+      live.AdvanceTo(5);
+      machine.Capacity = 2;
+      var states = live.ChangeSettings(model);
+      Assert.Equal(new[] { "in", "m", "out" }, states.Select(x => x.Id));
+      Assert.All(states, x => Assert.Equal(5, x.Time));
+      Assert.Equal((2, 1, 3), (states[1].Active, states[1].Waiting, states[0].Total));
+      Assert.Equal(11, live.Step().First().Time);
+    }
+    #endregion
+
+    #region Files
+    [Fact]
+    public void SavedModelIsIdentical() {
+      var model = SimulationModel.Load(WorkshopFile);
+      ((MachineNode)model.Nodes[1]).Capacity = 7;
+      model.Layout["mill"].X = 123.5;
+      var json = model.ToJson();
+      var loaded = SimulationModel.FromJson(json);
+      Assert.Equal(json, loaded.ToJson());
+      Assert.Equal(7, ((MachineNode)loaded.Nodes[1]).Capacity);
+      Assert.Equal(123.5, loaded.Layout["mill"].X);
+      Assert.Equal(7, loaded.Layout.Count);
+      Assert.Equal(30, Assert.IsType<LogNormalDuration>(((MachineNode)loaded.Nodes[1]).Breakdown.RepairTime).StandardDeviation);
+    }
+
+    [Fact]
+    public void TypeMayBeTheLastProperty() {
+      var model = SimulationModel.FromJson("{ \"version\": 1, /* comment */ \"nodes\": [{ \"id\": \"x\", \"type\": \"exit\" }], }");
+      Assert.Equal("x", Assert.IsType<ExitNode>(model.Nodes.Single()).Id);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{ \"version\": 2, \"unknown\": 1 }", "version 2")]
+    [InlineData("{ \"version\": 1, \"node\": [] }", "node")]
+    [InlineData("{ \"version\": 1, \"nodes\": [{ \"id\": \"x\" }] }")]
+    [InlineData("{ \"version\": 1, \"nodes\": [{ \"type\": \"robot\" }] }", "robot")]
+    [InlineData("{ \"version\": 1, \"timeUnit\": \"weeks\" }")]
+    [InlineData("{ \"version\": 1")]
+    public void InvalidFilesAreRejected(string json, string message = "") {
+      var e = Assert.ThrowsAny<JsonException>(() => SimulationModel.FromJson(json));
+      Assert.Contains(message, e.Message);
+    }
+    #endregion
+
+    #region Validation
+    [Fact]
+    public void WorkshopIsValid() => Assert.Empty(ModelValidator.Validate(SimulationModel.Load(WorkshopFile)));
+
+    [Fact]
+    public void IncompleteModelsHaveProblems() {
+      Assert.Contains("source", GetProblems(new SimulationModel()));
+      Assert.NotEmpty(ModelValidator.Validate(SimulationModel.FromJson("{ \"version\": 1, \"run\": null, \"layout\": null }")));
+      Assert.NotEmpty(ModelValidator.Validate(SimulationModel.FromJson("{ \"version\": 1, \"nodes\": [null], \"resources\": null }")));
+      var model = new SimulationModel {
+        Nodes = { new SourceNode(), new MachineNode { Id = "m", Breakdown = new Breakdown() }, new DelayNode { Id = "d" }, new BranchNode { Id = "b" }, new ExitNode() },
+        Connections = { new Connection() }
+      };
+      Assert.NotEmpty(ModelValidator.Validate(model));
+    }
+
+    public static TheoryData<string, Action<SimulationModel>> InvalidChanges => new TheoryData<string, Action<SimulationModel>> {
+      { "mill: The id", x => x.Resources[0].Id = "mill" },
+      { "must have an id", x => x.Resources[0].Id = "" },
+      { "technician: The capacity", x => x.Resources[0].Capacity = 0 },
+      { "mill: The resource nobody", x => ((MachineNode)x.Nodes[1]).Breakdown.RepairedBy = "nobody" },
+      { "mill: The processing time is missing", x => ((MachineNode)x.Nodes[1]).Processing = null },
+      { "mill: The processing time: The mode", x => ((MachineNode)x.Nodes[1]).Processing = new TriangularDuration { Min = 1, Max = 2, Mode = 3 } },
+      { "mill: The time to failure must be", x => ((MachineNode)x.Nodes[1]).Breakdown.TimeToFailure = Constant(0) },
+      { "arrivals: The interarrival time must be", x => ((SourceNode)x.Nodes[0]).Interarrival = Constant(0) },
+      { "arrivals: The interarrival time: The mean must be greater", x => ((SourceNode)x.Nodes[0]).Interarrival = new ExponentialDuration() },
+      { "arrivals: The priority", x => ((SourceNode)x.Nodes[0]).Priority = double.NegativeInfinity },
+      { "100 years", x => ((DelayNode)x.Nodes[2]).Duration = Constant(1e12) },
+      { "transport: The duration: The value must not be negative", x => ((DelayNode)x.Nodes[2]).Duration = Constant(-1) },
+      { "transport: The duration: The value must be a number", x => ((DelayNode)x.Nodes[2]).Duration = Constant(double.NaN) },
+      { "transport: Exactly one connection", x => x.Connections.RemoveAt(2) },
+      { "transport: Exactly one connection", x => x.Connections.Add(Connect("transport", "done")) },
+      { "transport: Only the connections of a weighted branch", x => x.Connections[2].Weight = 1 },
+      { "transport: The connection from transport to nowhere", x => x.Connections[2].To = "nowhere" },
+      { "arrivals: A source", x => x.Connections[2].To = "arrivals" },
+      { "done: An exit", x => x.Connections.Add(Connect("done", "mill")) },
+      { "inspection: There are several", x => x.Connections[4].To = "polisher" },
+      { "inspection: The weight", x => x.Connections[4].Weight = -1 },
+      { "inspection: At least one connection must", x => x.Connections[4].Weight = x.Connections[5].Weight = 0 },
+      { "polisher: There is no way to an exit", x => x.Connections[4].Weight = 0 },
+      { "inspection: To choose the least busy", x => {
+        ((BranchNode)x.Nodes[4]).Routing = BranchRouting.LeastBusy;
+        x.Connections[4].Weight = x.Connections[5].Weight = null;
+      } },
+      { "inspection: Entities can return", x => ((MachineNode)x.Nodes[3]).Processing = Constant(0) },
+      { "duration of the run", x => x.Run.Duration = 0 },
+      { "warm-up", x => x.Run.WarmUp = -1 },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidChanges), DisableDiscoveryEnumeration = true)]
+    public void ProblemsAreFound(string expected, Action<SimulationModel> change) {
+      var model = SimulationModel.Load(WorkshopFile);
+      change(model);
+      Assert.Contains(expected, GetProblems(model));
+      var e = Assert.Throws<ModelValidationException>(() => ModelRun.Create(model));
+      Assert.Contains(expected, e.Message);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1e-9)] // less than a tick
+    public void AllValidDurationsCanBeSampled(double min) {
+      var durations = new ModelDuration[] {
+        Constant(3), new UniformDuration { Min = min, Max = 2 }, new TriangularDuration { Min = min, Mode = min, Max = 2 },
+        new ExponentialDuration { Mean = 2 }, new LogNormalDuration { Mean = 2, StandardDeviation = 1 }
+      };
+      foreach (var unit in Enum.GetValues<ModelTimeUnit>())
+        foreach (var x in durations) {
+          var model = CreateLine(1, 100, new DelayNode { Id = "d", Duration = x });
+          model.TimeUnit = unit;
+          var run = ModelRun.Create(model);
+          run.Run();
+          Assert.Equal(100, run.TimeInSystem.Count);
+          Assert.InRange(run.TimeInSystem.Mean, 0.3, 3.1);
+        }
+    }
+    #endregion
+  }
+}

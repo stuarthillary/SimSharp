@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "name": "Workshop",
+  "description": "Parts are milled and polished, and some of them have to be polished again. The machines break down and share one technician.",
+  "timeUnit": "minutes",
+  "run": {
+    "seed": 42,
+    "duration": 100000,
+    "warmUp": 5000
+  },
+  "resources": [
+    {
+      "id": "technician",
+      "name": "Technician",
+      "capacity": 1
+    }
+  ],
+  "nodes": [
+    {
+      "type": "source",
+      "id": "arrivals",
+      "name": "Arrivals",
+      "interarrival": { "type": "exponential", "mean": 10 },
+      "entityName": "Part"
+    },
+    {
+      "type": "machine",
+      "id": "mill",
+      "name": "Mill",
+      "processing": { "type": "triangular", "min": 4, "mode": 6, "max": 11 },
+      "breakdown": {
+        "timeToFailure": { "type": "exponential", "mean": 600 },
+        "repairTime": { "type": "logNormal", "mean": 45, "standardDeviation": 30 },
+        "repairedBy": "technician",
+        "whenInterrupted": "resume"
+      }
+    },
+    {
+      "type": "delay",
+      "id": "transport",
+      "name": "Transport",
+      "duration": { "type": "constant", "value": 3 }
+    },
+    {
+      "type": "machine",
+      "id": "polisher",
+      "name": "Polisher",
+      "capacity": 2,
+      "processing": { "type": "uniform", "min": 8, "max": 16 },
+      "breakdown": {
+        "timeToFailure": { "type": "exponential", "mean": 900 },
+        "repairTime": { "type": "exponential", "mean": 60 },
+        "repairedBy": "technician",
+        "whenInterrupted": "restart"
+      }
+    },
+    {
+      "type": "branch",
+      "id": "inspection",
+      "name": "Inspection",
+      "routing": "weighted"
+    },
+    {
+      "type": "exit",
+      "id": "done",
+      "name": "Done"
+    }
+  ],
+  "connections": [
+    { "from": "arrivals", "to": "mill" },
+    { "from": "mill", "to": "transport" },
+    { "from": "transport", "to": "polisher" },
+    { "from": "polisher", "to": "inspection" },
+    { "from": "inspection", "to": "done", "weight": 9 },
+    { "from": "inspection", "to": "polisher", "weight": 1 }
+  ],
+  "layout": {
+    "arrivals": { "x": 80, "y": 120 },
+    "mill": { "x": 240, "y": 120 },
+    "transport": { "x": 400, "y": 120 },
+    "polisher": { "x": 560, "y": 120 },
+    "inspection": { "x": 720, "y": 120 },
+    "done": { "x": 880, "y": 120 },
+    "technician": { "x": 400, "y": 280 }
+  }
+}
